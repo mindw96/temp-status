@@ -68,6 +68,54 @@ function report(queue, reportedNodes = ['devbox', 'server2', 'ubuntu', 'server4'
   evaluate(`liveState.snapshot = ${JSON.stringify(snapshot)}; normalizeSnapshot(liveState.snapshot); render();`);
 }
 
+// Policy limits arrive through the same snapshot, including zero-cap pools.
+report([]);
+const rulePools = [
+  ['lg_s1_merging', 6], ['lg_s1_rag', 2], ['lg_s1_open', null], ['lg_s1_cpu', 0],
+  ['lg_s2_editing', 3], ['lg_s2_agent', 3], ['lg_s2_chunmei', 2],
+  ['lg_s3_shared', 4], ['lg_s4_rag', 4], ['lg_s4_leeki', 2], ['lg_s4_zuchi', 0], ['lg_s4_shared', 0]
+].map(([qos, gpus]) => ({qos, gpus}));
+const freshRules = () => evaluate(`liveState.error = null;
+  liveState.snapshot.slurm.receivedAt = Date.now();
+  liveState.snapshot.slurm.data.gpu_rules = {status:'ok', collected_at:new Date().toISOString(), pools:${JSON.stringify(rulePools)}};`);
+freshRules();
+element('#show-rules').dispatch('click');
+assert.match(element('#dialog-content').innerHTML, /GPU allocation rules/);
+assert.match(element('#dialog-content').innerHTML, /<dt>Merging<\/dt><dd>6 GPUs/);
+assert.match(element('#dialog-content').innerHTML, /<h3>Server1<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>2 GPUs/);
+assert.match(element('#dialog-content').innerHTML, /<h3>Server4<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>4 GPUs/);
+assert.match(element('#dialog-content').innerHTML, /<dt>Zuchi<\/dt><dd>0 GPUs/);
+assert.match(element('#dialog-content').innerHTML, /<dt>NDMI \(GPU 0–1\)<\/dt><dd>2 GPUs/);
+assert.match(element('#dialog-content').innerHTML, /<dt>Shared<\/dt><dd>4 GPUs/);
+assert.doesNotMatch(element('#dialog-content').innerHTML, /lg_s1_open|lg_s1_cpu/);
+for (const [reason, code] of [
+  ['missing rules', 'delete liveState.snapshot.slurm.data.gpu_rules'],
+  ['query failure', "liveState.snapshot.slurm.data.gpu_rules.status = 'unavailable'"],
+  ['stale source', 'liveState.snapshot.slurm.data.gpu_rules.collected_at = new Date(Date.now() - FRESHNESS_MS - 1).toISOString()'],
+  ['future source', 'liveState.snapshot.slurm.data.gpu_rules.collected_at = new Date(Date.now() + 61000).toISOString()'],
+  ['stale report', 'liveState.snapshot.slurm.receivedAt -= FRESHNESS_MS'],
+  ['failed refresh', "liveState.error = 'Fetch failed'"]
+]) {
+  freshRules(); evaluate(code);
+  assert.match(evaluate('gpuRulesMarkup()'), /Current GPU rules unavailable/, reason);
+  assert.doesNotMatch(evaluate('gpuRulesMarkup()'), /<dd>/, 'Unavailable rules must not look like zero capacity');
+}
+freshRules();
+evaluate("liveState.snapshot.slurm.data.gpu_rules.pools.push({qos:'lg_s1_<img src=x onerror=alert(1)>',gpus:null})");
+assert.match(evaluate('gpuRulesMarkup()'), /&lt;img/);
+assert.doesNotMatch(evaluate('gpuRulesMarkup()'), /<img/);
+assert.match(evaluate('gpuRulesMarkup()'), /Not specified/);
+freshRules();
+evaluate(`$('#detail-dialog').open = true; $('#detail-dialog').scrollTop = 123;
+  liveState.snapshot.slurm.data.gpu_rules.pools[0].gpus = 5; render();`);
+assert.match(element('#dialog-content').innerHTML, /<dt>Merging<\/dt><dd>5 GPUs/);
+assert.equal(element('#detail-dialog').scrollTop, 123, 'Refreshing an open Rule view preserves dialog scroll');
+evaluate('showGroups(); render();');
+assert.match(element('#dialog-content').innerHTML, /Research groups/);
+assert.doesNotMatch(element('#dialog-content').innerHTML, /GPU allocation rules/);
+element('#detail-dialog').open = false;
+assert.equal(requests, 0, 'Opening and refreshing Rule uses the existing snapshot');
+
 // Exact names and compressed/multiple-node allocations, with no range expansion.
 for (const [hostlist, name, expected] of [
   ['server20', 'server2', false], ['server2', 'server2', true],

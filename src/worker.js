@@ -32,6 +32,32 @@ function gpuAllocations(value) {
   // entire mapping unknown so a partial map cannot falsely mark a GPU as free.
   return allocations;
 }
+function gpuRules(value) {
+  const unavailable = {status: 'unavailable', collected_at: null, pools: []};
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || !['ok', 'unavailable'].includes(value.status)
+    || !Array.isArray(value.pools) || value.pools.length > 64) return unavailable;
+  let collected = null;
+  if (value.collected_at !== null) {
+    if (typeof value.collected_at !== 'string' || value.collected_at.trim() !== value.collected_at
+      || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(value.collected_at)) return unavailable;
+    const time = Date.parse(value.collected_at);
+    if (!Number.isFinite(time) || time < 0 || time > Date.now() + 60000) return unavailable;
+    collected = new Date(time).toISOString();
+    if (collected.slice(0, 19) !== value.collected_at.slice(0, 19)) return unavailable;
+  }
+  if (value.status === 'ok' && !collected) return unavailable;
+  const names = new Set(), pools = [];
+  for (const pool of value.pools) {
+    if (!pool || typeof pool !== 'object' || Array.isArray(pool)
+      || typeof pool.qos !== 'string' || pool.qos.length > 128 || !/^lg_s[1-4]_[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(pool.qos)
+      || pool.qos.trim() !== pool.qos || names.has(pool.qos)
+      || (pool.gpus !== null && (!Number.isSafeInteger(pool.gpus) || pool.gpus < 0 || pool.gpus > 10000))) return unavailable;
+    names.add(pool.qos);
+    pools.push({qos: pool.qos, gpus: pool.gpus});
+  }
+  return {status: value.status, collected_at: collected, pools};
+}
 const fields=(obj,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(obj,k)).map(k=>[k,obj[k]]));
 function storageFailure(error) {
   const message = [error?.message, error?.cause?.message].filter(v => typeof v === 'string').join(' ');
@@ -56,7 +82,7 @@ if(!Array.isArray(payload.sinfo)||!Array.isArray(payload.squeue)||payload.sinfo.
     out.priority = j.priority;
   }
   return out;
-});return{sinfo,squeue,...(payload.fun_jobs !== undefined ? {fun_jobs:normalizeFunJobs(payload.fun_jobs)} : {}),...(payload.sbatch_rankings !== undefined ? {sbatch_rankings:normalizeSbatchRankings(payload.sbatch_rankings)} : {})};}
+});return{sinfo,squeue,...(payload.fun_jobs !== undefined ? {fun_jobs:normalizeFunJobs(payload.fun_jobs)} : {}),...(payload.sbatch_rankings !== undefined ? {sbatch_rankings:normalizeSbatchRankings(payload.sbatch_rankings)} : {}),...(payload.gpu_rules !== undefined ? {gpu_rules:gpuRules(payload.gpu_rules)} : {})};}
 // Cloud collectors report a different envelope; normalize it into an isolated
 // node record without importing commands or unrelated scheduler identities.
 function validateCloudNode(payload) {

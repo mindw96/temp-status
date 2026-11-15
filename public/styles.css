@@ -276,6 +276,9 @@ dialog::backdrop{background:rgba(12,16,30,.45);backdrop-filter:blur(5px);-webkit
 .research-group-heading h3{font-size:14px;font-weight:500;line-height:1.5}
 .research-group-members{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;list-style:none;padding:0;margin:0;font-size:13px;line-height:1.6;color:var(--text-secondary)}
 .research-group-members li{min-width:0}
+.gpu-rule-pools{display:grid;gap:6px;margin:0;font-size:13px;color:var(--text-secondary)}
+.gpu-rule-pools>div{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
+.gpu-rule-pools dd{margin:0;color:var(--text-primary);font-variant-numeric:tabular-nums;white-space:nowrap}
 .detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:1px;margin:20px 0;border:1px solid var(--divider);border-radius:12px;background:var(--divider);overflow:hidden}
 .detail-grid>div{padding:14px;background:var(--dialog-bg);min-width:0}
 .detail-grid dt{font-size:11px;color:var(--text-tertiary)}

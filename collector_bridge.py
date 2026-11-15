@@ -15,8 +15,10 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlparse
 
 
@@ -538,6 +540,78 @@ def install_slurm_job_requests(module, kind):
     module.build_payload = build_payload
 
 
+def slurm_gpu_rule_pools(output):
+    """Publish only explicit generic GPU caps, never sums of model limits."""
+    if not isinstance(output, str) or len(output.encode("utf-8")) > 65536:
+        raise ValueError("Invalid QoS output")
+    pools, seen = [], set()
+    for line in output.splitlines():
+        if not line:
+            continue
+        columns = line.split("|")
+        if len(columns) != 2:
+            raise ValueError("Invalid QoS columns")
+        qos, tres = columns
+        if not re.match(r"lg_s[1-4]_", qos):
+            continue
+        if (len(qos) > 128
+                or not re.fullmatch(r"lg_s[1-4]_[A-Za-z0-9][A-Za-z0-9_.-]*", qos)
+                or qos in seen):
+            raise ValueError("Invalid pool QoS")
+        seen.add(qos)
+        gpus, keys = None, set()
+        for entry in tres.split(",") if tres else []:
+            key, separator, value = entry.partition("=")
+            if (separator != "=" or not re.fullmatch(r"[A-Za-z0-9_./:-]+", key)
+                    or not value or re.search(r"[\s|\x00-\x1f\x7f]", value)
+                    or key in keys):
+                raise ValueError("Invalid pool TRES")
+            keys.add(key)
+            if key == "gres/gpu" or key.startswith("gres/gpu:"):
+                if (not re.fullmatch(r"gres/gpu(?::[A-Za-z0-9_.-]+)?", key)
+                        or not re.fullmatch(r"[0-9]{1,5}", value) or int(value) > 10000):
+                    raise ValueError("Invalid pool GPU cap")
+                if key == "gres/gpu":
+                    gpus = int(value)
+        pools.append({"qos": qos, "gpus": gpus})
+    return pools
+
+
+def install_gpu_rules(module, kind):
+    """Refresh small read-only pool limits independently of active queue jobs."""
+    if kind != "slurm":
+        return
+    original_build_payload = module.build_payload
+    cached = {"status": "unavailable", "collected_at": None, "pools": []}
+    next_query = 0
+
+    def build_payload():
+        nonlocal cached, next_query
+        payload = original_build_payload()
+        if (not isinstance(payload, dict) or not isinstance(payload.get("sinfo"), list)
+                or not isinstance(payload.get("squeue"), list)):
+            return payload
+        now = time.monotonic()
+        if now >= next_query:
+            next_query = now + 60
+            cached = {"status": "unavailable", "collected_at": None, "pools": []}
+            try:
+                result = subprocess.run(
+                    ["sacctmgr", "-n", "-P", "show", "qos", "format=Name,GrpTRES"],
+                    capture_output=True, text=True, timeout=5, check=True)
+                pools = slurm_gpu_rule_pools(result.stdout)
+                cached = {"status": "ok", "collected_at": datetime.now(timezone.utc)
+                          .isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                          "pools": pools}
+            except (OSError, subprocess.SubprocessError, ValueError, TypeError, OverflowError):
+                # Optional policy collection must not stop normal GPU/queue reports.
+                pass
+        payload["gpu_rules"] = cached
+        return payload
+
+    module.build_payload = build_payload
+
+
 def install_storage_reporting(module, kind):
     """Attach monitored paths and cloud free space without editing source agents."""
     if kind not in ("node", "cloud-gpu"):
@@ -771,6 +845,7 @@ def main():
     install_storage_reporting(module, args.kind)
     install_slurm_gpu_mapping(module, args.kind)
     install_slurm_job_requests(module, args.kind)
+    install_gpu_rules(module, args.kind)
     install_fun_jobs(module, args.kind, config.get("fun_jobs_path"))
     install_sbatch_rankings(module, args.kind, config.get("sbatch_rankings_path"))
     if auth_mode == "sites":

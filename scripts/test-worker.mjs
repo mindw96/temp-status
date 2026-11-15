@@ -55,6 +55,7 @@ assert.equal(slurmNode.cpus,64);assert.equal(slurmNode.alloc_cpus,60);assert.equ
 assert.deepEqual(slurmAllocationFields.map(key=>slurmNode[key]),[1536000,327680,0,1024]);
 assert.equal(Object.hasOwn(slurmNode,'ignored'),false);
 assert.equal(Object.hasOwn(snapshot.slurm.data,'accounting'),false);
+assert.equal(Object.hasOwn(snapshot.slurm.data,'gpu_rules'),false);
 assert.ok(snapshot.slurm.data.squeue.every(j=>j.req_gpus==='2'&&j.alloc_gpus==='2'));
 assert.deepEqual(snapshot.slurm.data.squeue.map(j=>j.qos),['lg_s4_rag','lg_s4_shared','','','','lg_s4_open']);
 assert.deepEqual(snapshot.slurm.data.squeue.map(j=>j.time_limit), ['2-00:00:00','UNLIMITED','','','','01:30:00']);
@@ -114,6 +115,41 @@ const priorityCases=[
 assert.equal((await call('/api/report/slurm','POST',{sinfo:[],squeue:priorityCases.map(([job_state,priority],index)=>({job_id:String(index+1),job_state,priority}))},reportHeaders)).status,200);
 snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();
 assert.deepEqual(snapshot.slurm.data.squeue.map(job=>job.priority),priorityCases.map(([, ,expected])=>expected));
+// Optional policy errors must not interrupt ordinary scheduler reporting.
+const rulesTime=new Date().toISOString();
+const rules={status:'ok',collected_at:rulesTime,pools:[
+  {qos:'lg_s1_private-0',gpus:0,ignored:'drop'},
+  {qos:'lg_s2_Open.v2',gpus:null},{qos:'lg_s3_rag',gpus:4},{qos:'lg_s4_shared',gpus:10000},
+  {qos:'lg_s4_'+'a'.repeat(122),gpus:1},
+],ignored:'drop'};
+assert.equal((await call('/api/report/slurm','POST',{sinfo:[],squeue:[],gpu_rules:rules},reportHeaders)).status,200);
+snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();
+assert.deepEqual(snapshot.slurm.data.gpu_rules,{status:'ok',collected_at:rulesTime,
+  pools:rules.pools.map(({qos,gpus})=>({qos,gpus}))});
+const unavailableRules={status:'unavailable',collected_at:null,pools:[]};
+const ruleCases=[
+  ['unavailable',unavailableRules,unavailableRules],
+  ['empty',{status:'ok',collected_at:rulesTime,pools:[]},{status:'ok',collected_at:rulesTime,pools:[]}],
+  ['canonical-time',{...rules,collected_at:rulesTime.slice(0,19)+'Z',pools:[]},
+    {status:'ok',collected_at:rulesTime.slice(0,19)+'.000Z',pools:[]}],
+  ['max-pools',{...rules,pools:Array.from({length:64},(_,index)=>({qos:`lg_s4_p${index}`,gpus:1}))},
+    {status:'ok',collected_at:rulesTime,pools:Array.from({length:64},(_,index)=>({qos:`lg_s4_p${index}`,gpus:1}))}],
+  ...[null,[],true,'rules',{}].map(value=>['invalid-object',value,unavailableRules]),
+  ...[-1,1.5,10001,Number.MAX_SAFE_INTEGER,'4',true,{}].map(gpus=>['invalid-cap',{...rules,pools:[{qos:'lg_s4_shared',gpus}]},unavailableRules]),
+  ...[undefined,null,0,'2026-02-30T00:00:00Z','2026-11-15T09:00:00+09:00','2026-11-15T00:00:00Z\n','2026-11-15T00:00:00.'+'0'.repeat(100)+'Z',new Date(Date.now()+600000).toISOString()].map(collected_at=>['invalid-time',{...rules,collected_at},unavailableRules]),
+  ['invalid-status',{...rules,status:'pending'},unavailableRules],
+  ['too-many-pools',{...rules,pools:Array.from({length:65},(_,index)=>({qos:`lg_s4_p${index}`,gpus:1}))},unavailableRules],
+  ['duplicate-pool',{...rules,pools:[{qos:'lg_s4_shared',gpus:1},{qos:'lg_s4_shared',gpus:2}]},unavailableRules],
+  ...['lg_s5_shared',' lg_s4_shared','lg_s4_shared\n','lg_s4_','lg_s4_'+ 'a'.repeat(123),'arbitrary'].map(qos=>['invalid-name',{...rules,pools:[{qos,gpus:1}]},unavailableRules]),
+  ['invalid-pools',{...rules,pools:{}},unavailableRules],
+  ['invalid-pool',{...rules,pools:[null]},unavailableRules],
+];
+for (const [name,gpu_rules,expected] of ruleCases) {
+  assert.equal((await call('/api/report/slurm','POST',{sinfo:[],squeue:[{job_id:'still-reported'}],gpu_rules},reportHeaders)).status,200,name);
+  snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();
+  assert.deepEqual(snapshot.slurm.data.gpu_rules,expected,name);
+  assert.equal(snapshot.slurm.data.squeue[0].job_id,'still-reported',name);
+}
 assert.equal((await call('/api/report/slurm','POST',slurmReport,reportHeaders)).status,200);
 node.gpus[0].gpu_utilization=50;await call('/api/report/node','POST',node,reportHeaders);snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();assert.equal(snapshot.nodes.length,1);assert.deepEqual(snapshot.history,[]);assert.equal(snapshot.nodes[0].data.gpus[0].gpu_utilization,50);
 const publicEnv={...env,SNAPSHOT_AUTH_MODE:'public'};

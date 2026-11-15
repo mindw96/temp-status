@@ -106,6 +106,32 @@ const gpuJobPools = new Map([
   ['server4:lg_s4_zuchi', {label:'Zuchi', title:'Zuchi allocation'}],
   ['server4:lg_s4_leeki', {label:'LeeKI', title:'LeeKI allocation'}]
 ]);
+const ndmiGpuIndices = ['0', '1'];
+function gpuRulesMarkup() {
+  const slurm = liveState.snapshot?.slurm, rules = slurm?.data?.gpu_rules;
+  const collectedAt = typeof rules?.collected_at === 'string' ? Date.parse(rules.collected_at) : NaN;
+  const current = liveState.mode === 'live' && fresh(slurm?.receivedAt) && rules?.status === 'ok'
+    && fresh(collectedAt) && collectedAt <= Date.now() + 60000 && Array.isArray(rules.pools);
+  const heading = '<h2 id="dialog-title">GPU allocation rules</h2>';
+  if (!current) return `${heading}<p class="dialog-subtitle" role="status">Current GPU rules unavailable.</p>`;
+  const servers = [['devbox', 'lg_s1_'], ['server2', 'lg_s2_'], ['ubuntu', 'lg_s3_'], ['server4', 'lg_s4_']];
+  return `${heading}<p class="dialog-subtitle">Pool limits · Updated ${esc(clockText(collectedAt))}</p><div class="research-groups">${servers.map(([node, prefix]) => {
+    const pools = rules.pools.filter(pool => typeof pool?.qos === 'string' && pool.qos.startsWith(prefix) && !/_(open|cpu)$/.test(pool.qos));
+    const rows = pools.map(pool => {
+      const label = gpuJobPools.get(`${node}:${pool.qos}`)?.label || (pool.qos === 'lg_s3_shared' ? 'Shared' : pool.qos);
+      const count = Number.isInteger(pool.gpus) && pool.gpus >= 0 && pool.gpus <= 10000
+        ? `${pool.gpus} GPU${pool.gpus === 1 ? '' : 's'}` : pool.gpus === null ? 'Not specified' : 'Not reported';
+      return `<div><dt>${esc(label)}</dt><dd>${esc(count)}</dd></div>`;
+    });
+    if (node === 'server4') rows.push(`<div><dt>NDMI (GPU ${ndmiGpuIndices.join('–')})</dt><dd>${ndmiGpuIndices.length} GPUs</dd></div>`);
+    return `<section class="research-group"><div class="research-group-heading"><h3>${esc(displayNodeName(node))}</h3></div>${rows.length ? `<dl class="gpu-rule-pools">${rows.join('')}</dl>` : '<p class="dialog-copy">No pool limit reported.</p>'}</section>`;
+  }).join('')}</div>`;
+}
+function showRules() {openDialog(gpuRulesMarkup(), 'GPU RULES', 'gpu-rules');}
+function renderRulesDialog() {
+  if ($('#detail-dialog').open && $('#detail-dialog').dataset.view === 'gpu-rules') $('#dialog-content').innerHTML = gpuRulesMarkup();
+}
+$('#show-rules')?.addEventListener('click', showRules);
 function gpuJobsMarkup(n, g, compactCard = false) {
   const index = compactCard ? `<span class="gpu-job-index gpu-id">GPU ${esc(g.index)}</span>` : '';
   const empty = (message, idle = false) => compactCard
@@ -115,7 +141,7 @@ function gpuJobsMarkup(n, g, compactCard = false) {
   if (g.error && !g.allocationRecords?.length) return empty('GPU report unavailable');
   if (n.isCloud) return !g.processes.length ? empty(n.stale ? 'No process in last report' : 'No process observed', !n.stale) : `${compactCard ? `<div class="gpu-card-header">${index}</div>` : ''}${cloudProcessesMarkup(n, g)}`;
   // shortcut: use the current Server4 display slots, update when the project assignment changes.
-  const ndmiSlot = n.id === 'server4' && ['0', '1'].includes(String(g.index));
+  const ndmiSlot = n.id === 'server4' && ndmiGpuIndices.includes(String(g.index));
   if (!g.jobRecords.length) {
     const mapped = Number.isInteger(g.gresIndex) && g.gresIndex >= 0, idle = !n.stale && n.slurmFresh && mapped;
     const unmapped = ndmiSlot ? 'Allocation NDMI' : 'Allocation unavailable';
@@ -326,7 +352,7 @@ showJob = function(id) {
 showDataInfo = function() {
   openDialog('<h2 id="dialog-title">Collector connection</h2><p class="dialog-subtitle">Live reports from your node and Slurm collectors.</p><div class="dialog-copy"><p>Node reports arrive at <code>POST /api/report/node</code> and Slurm reports at <code>POST /api/report/slurm</code>, authenticated with the collectors\' reporting token.</p><p>The dashboard updates every 30 seconds while this tab is visible. Background tabs pause updates and refresh on return. Reports older than 3 minutes are marked stale. Failed refreshes retain the last received reports with stale status. Missing metrics are shown as unavailable rather than zero. During a daily database limit, automatic retries are spaced up to 5 minutes apart; Refresh Now checks immediately, with at least 5 seconds between requests.</p><p>GPU owners come from Slurm device allocations and each node\'s verified device mapping. Cards show the allocated user and job even without GPU processes; utilization and VRAM remain measured values. When allocation information is unavailable, process matches are explicitly labeled as observed.</p><p>Standalone cloud nodes show GPU users and process counts independently of the lab Slurm queue.</p></div>', 'DATA SOURCE');
 };
-render = function() {renderConnection(); renderNodes(); renderJobs();};
+render = function() {renderConnection(); renderNodes(); renderJobs(); renderRulesDialog();};
 function scheduleSnapshotRefresh(at = liveState.nextAttemptAt, resume = false) {
   clearTimeout(refreshTimer);
   if (document.hidden || liveState.mode !== 'live') return;

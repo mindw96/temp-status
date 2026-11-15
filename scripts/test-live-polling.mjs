@@ -21,7 +21,7 @@ function browser({hidden = false, holdRequest = false} = {}) {
     assert.ok(!['.sample-note', '.node-key', '#sample-details', '#node-count', '.table-footer>span:last-child'].includes(selector),
       `Removed status UI must not be accessed: ${selector}`);
     if (!elements.has(selector)) elements.set(selector, {
-      innerHTML: '', textContent: '', disabled: false, hidden: false, addEventListener() {}, showModal() {},
+      innerHTML: '', textContent: '', disabled: false, hidden: false, dataset: {}, addEventListener() {}, showModal() {},
       classList: {toggle() {}}, setAttribute() {}
     });
     return elements.get(selector);
