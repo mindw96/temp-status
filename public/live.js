@@ -116,7 +116,7 @@ function gpuRulesMarkup() {
   if (!current) return `${heading}<p class="dialog-subtitle" role="status">Current GPU rules unavailable.</p>`;
   const servers = [['devbox', 'lg_s1_'], ['server2', 'lg_s2_'], ['ubuntu', 'lg_s3_'], ['server4', 'lg_s4_']];
   return `${heading}<p class="dialog-subtitle">Pool limits · Updated ${esc(clockText(collectedAt))}</p><div class="research-groups">${servers.map(([node, prefix]) => {
-    const pools = rules.pools.filter(pool => typeof pool?.qos === 'string' && pool.qos.startsWith(prefix) && !/_(open|cpu)$/.test(pool.qos));
+    const pools = rules.pools.filter(pool => typeof pool?.qos === 'string' && pool.qos.startsWith(prefix) && !/_(open|cpu)$/.test(pool.qos) && pool.qos !== 'lg_s4_zuchi');
     const rows = pools.map(pool => {
       const label = gpuJobPools.get(`${node}:${pool.qos}`)?.label || (pool.qos === 'lg_s3_shared' ? 'Shared' : pool.qos);
       const count = Number.isInteger(pool.gpus) && pool.gpus >= 0 && pool.gpus <= 10000

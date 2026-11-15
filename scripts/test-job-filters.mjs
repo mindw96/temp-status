@@ -84,7 +84,7 @@ assert.match(element('#dialog-content').innerHTML, /GPU allocation rules/);
 assert.match(element('#dialog-content').innerHTML, /<dt>Merging<\/dt><dd>6 GPUs/);
 assert.match(element('#dialog-content').innerHTML, /<h3>Server1<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>2 GPUs/);
 assert.match(element('#dialog-content').innerHTML, /<h3>Server4<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>4 GPUs/);
-assert.match(element('#dialog-content').innerHTML, /<dt>Zuchi<\/dt><dd>0 GPUs/);
+assert.doesNotMatch(element('#dialog-content').innerHTML, /Zuchi|lg_s4_zuchi/);
 assert.match(element('#dialog-content').innerHTML, /<dt>NDMI \(GPU 0–1\)<\/dt><dd>2 GPUs/);
 assert.match(element('#dialog-content').innerHTML, /<dt>Shared<\/dt><dd>4 GPUs/);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /lg_s1_open|lg_s1_cpu/);
@@ -100,6 +100,9 @@ for (const [reason, code] of [
   assert.match(evaluate('gpuRulesMarkup()'), /Current GPU rules unavailable/, reason);
   assert.doesNotMatch(evaluate('gpuRulesMarkup()'), /<dd>/, 'Unavailable rules must not look like zero capacity');
 }
+freshRules();
+evaluate("liveState.snapshot.slurm.data.gpu_rules.pools.find(pool => pool.qos === 'lg_s4_zuchi').gpus = 2");
+assert.doesNotMatch(evaluate('gpuRulesMarkup()'), /Zuchi|lg_s4_zuchi/, 'Zuchi is excluded regardless of its reported cap');
 freshRules();
 evaluate("liveState.snapshot.slurm.data.gpu_rules.pools.push({qos:'lg_s1_<img src=x onerror=alert(1)>',gpus:null})");
 assert.match(evaluate('gpuRulesMarkup()'), /&lt;img/);
