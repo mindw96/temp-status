@@ -71,7 +71,7 @@ function report(queue, reportedNodes = ['devbox', 'server2', 'ubuntu', 'server4'
 // Policy limits arrive through the same snapshot, including zero-cap pools.
 report([]);
 const rulePools = [
-  ['lg_s1_merging', 6], ['lg_s1_rag', 2], ['lg_s1_open', null], ['lg_s1_cpu', 0],
+  ['lg_s1_merging', 6], ['lg_s1_rag', 0], ['lg_s1_leesh', 2], ['lg_s1_open', null], ['lg_s1_cpu', 0],
   ['lg_s2_editing', 3], ['lg_s2_agent', 3], ['lg_s2_chunmei', 2],
   ['lg_s3_shared', 4], ['lg_s4_rag', 4], ['lg_s4_leeki', 2], ['lg_s4_zuchi', 0], ['lg_s4_shared', 0]
 ].map(([qos, gpus]) => ({qos, gpus}));
@@ -82,7 +82,8 @@ freshRules();
 element('#show-rules').dispatch('click');
 assert.match(element('#dialog-content').innerHTML, /GPU allocation rules/);
 assert.match(element('#dialog-content').innerHTML, /<dt>Merging<\/dt><dd>6 GPUs/);
-assert.match(element('#dialog-content').innerHTML, /<h3>Server1<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>2 GPUs/);
+assert.match(element('#dialog-content').innerHTML, /<h3>Server1<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>0 GPUs/);
+assert.match(element('#dialog-content').innerHTML, /<dt>Leesh<\/dt><dd>2 GPUs/);
 assert.match(element('#dialog-content').innerHTML, /<h3>Server4<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>4 GPUs/);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /Zuchi|lg_s4_zuchi/);
 assert.match(element('#dialog-content').innerHTML, /<dt>NDMI \(GPU 0–1\)<\/dt><dd>2 GPUs/);
@@ -875,10 +876,10 @@ assert.match(poolCard(1), /<span class="gpu-job-status">Allocation NDMI<\/span>/
 renderPoolNode('liveState.snapshot.slurm.data.squeue[1].gpu_allocations[0].gres_indices = [0];', 'server4', ['lg_s4_rag', 'lg_s4_zuchi']);
 assert.equal(evaluate('nodes[0].gpus[0].jobRecords.length'), 2);
 assert.deepEqual(poolLabels(poolCard(0)), ['NDMI'], 'Multiple jobs on an NDMI slot still show only one project badge');
-renderPoolNode('', 'server2', ['lg_s4_rag', 'lg_s4_shared', 'lg_s4_open', 'lg_s4_zuchi', 'lg_s4_leeki']);
+renderPoolNode('', 'server2', ['lg_s4_rag', 'lg_s4_shared', 'lg_s4_open', 'lg_s4_zuchi', 'lg_s4_leeki', 'lg_s1_leesh']);
 assert.deepEqual(poolLabels(element('#node-grid').innerHTML), [], 'QoS must match the server as well as the job');
 for (const [server, qoses, labels, title] of [
-  ['devbox', ['lg_s1_rag', 'lg_s1_merging', 'lg_s1_open', 'lg_s1_cpu', '__proto__'], ['R&amp;R', 'Merging'], 'Merging allocation'],
+  ['devbox', ['lg_s1_rag', 'lg_s1_merging', 'lg_s1_leesh', 'lg_s1_open', 'lg_s1_cpu', '__proto__'], ['R&amp;R', 'Merging', 'Leesh'], 'Merging allocation'],
   ['server2', ['lg_s2_editing', 'lg_s2_agent', 'lg_s2_chunmei', 'lg_s2_open', 'lg_s2_cpu', 'lg_s1_rag'], ['Editing', 'A&amp;D', 'Mei'], 'Agent&amp;Diffusion allocation'],
   ['server4', ['lg_s4_rag', 'lg_s4_shared', 'lg_s4_open', 'lg_s4_zuchi', 'lg_s4_leeki', 'lg_s4_cpu'], ['NDMI', 'NDMI', 'Shared', 'Zuchi', 'LeeKI'], 'NDMI project GPU']
 ]) {

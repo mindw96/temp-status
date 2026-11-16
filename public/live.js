@@ -97,6 +97,7 @@ function renderRefreshControl() {
 const gpuJobPools = new Map([
   ['devbox:lg_s1_rag', {label:'R&R', title:'RAG&Reasoning allocation'}],
   ['devbox:lg_s1_merging', {label:'Merging', title:'Merging allocation'}],
+  ['devbox:lg_s1_leesh', {label:'Leesh', title:'Leesh allocation'}],
   ['server2:lg_s2_editing', {label:'Editing', title:'Knowledge Editing allocation'}],
   ['server2:lg_s2_agent', {label:'A&D', title:'Agent&Diffusion allocation'}],
   ['server2:lg_s2_chunmei', {label:'Mei', title:'Chunmei allocation'}],
