@@ -94,7 +94,12 @@ class InstallerTests(unittest.TestCase):
                 (agents / source).write_text("# existing agent")
             base = agents / "cloudflare-status"
             base.mkdir()
-            old_config = '{"report_token":"old-secret"}'
+            rankings = root / "rankings.json"
+            rankings.write_text(json.dumps({"version": 1, "status": "ok", "periods": {"today": {"total": 7}}}))
+            local_options = {"server_name": "devbox", "report_interval_sec": 27, "disk_path": "/disk",
+                             "fun_jobs_path": str(base / "fun.json"), "sbatch_rankings_path": str(rankings)}
+            old_config = json.dumps({**local_options, "report_token": "old-secret", "auth_mode": "sites",
+                                     "site_url": "https://previous.test", "sites_bypass_token": "old-bypass"})
             (base / "config.json").write_text(old_config)
             unit_dir = home / ".config/systemd/user"
             unit_dir.mkdir(parents=True)
@@ -118,6 +123,8 @@ class InstallerTests(unittest.TestCase):
                 if "--once" in command:
                     commands.append(command)
                     self.assertEqual((base / "config.json").read_text(), old_config)
+                    self.assertEqual(json.loads(Path(command[command.index("--config") + 1]).read_text()),
+                                     {**local_options, **payload["config"]})
                     kind = command[2]
                     output = json.dumps({"kind": kind, "http_status": 200 if accepted else 401,
                                          "accepted": accepted})
@@ -145,7 +152,11 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(cloudflare_unit.read_text(), "previous Cloudflare service")
                 self.assertFalse((unit_dir / "cloudflare-status-slurm.service").exists())
             elif accepted:
-                self.assertEqual(json.loads((base / "config.json").read_text())["report_token"], TOKEN)
+                installed = json.loads((base / "config.json").read_text())
+                self.assertEqual(installed, {**local_options, **payload["config"]})
+                collector = types.SimpleNamespace(build_payload=lambda: {"squeue": [], "sinfo": []})
+                bridge.install_sbatch_rankings(collector, "slurm", installed["sbatch_rankings_path"])
+                self.assertEqual(collector.build_payload()["sbatch_rankings"]["periods"]["today"]["total"], 7)
                 for kind in ("node", "slurm"):
                     unit = unit_dir / ("cloudflare-status-" + kind + ".service")
                     self.assertTrue(unit.is_file())
@@ -164,6 +175,24 @@ class InstallerTests(unittest.TestCase):
 
     def test_failed_restart_restores_existing_credentials_and_unit(self):
         self.remote_case(accepted=True, fail_restart=True)
+
+    def test_missing_or_unreadable_prior_options(self):
+        namespace = {"__name__": "offline_test"}
+        exec(compile(installer.REMOTE_SCRIPT, "remote", "exec"), namespace)
+        options = namespace["existing_options"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            self.assertEqual(options(path), {})
+            for value in ('["old-secret"]', '{"report_token":"old-secret"'):
+                path.write_text(value)
+                with self.assertRaises(ValueError) as error:
+                    options(path)
+                self.assertNotIn("old-secret", str(error.exception))
+                self.assertEqual(path.read_text(), value)
+            link = path.with_name("config-link")
+            link.symlink_to(path)
+            with self.assertRaises(OSError):
+                options(link)
 
 
 class BridgeTests(unittest.TestCase):

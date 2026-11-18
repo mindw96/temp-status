@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Meaningful accounting and availability checks, without Slurm or root."""
 import importlib.util
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -219,5 +219,73 @@ with patch.object(r.os, "geteuid", return_value=501), \
 unknown = unknown_writes[0][1]
 assert unknown["status"] == "unavailable" and unknown["collected_at"] is None
 assert all(period["start"] is None and period["top"] == [] for period in unknown["periods"].values())
+
+# Exercise the polling service across a KST midnight, a write failure and restart.
+with tempfile.TemporaryDirectory() as directory:
+    cache_path = Path(directory) / "cache.json"
+    output = Path(directory) / "rankings.json"
+    owner = os.geteuid()
+    real_read, real_write = r.read_cache, r.atomic_json
+    def read_owned(path):
+        with patch.object(r.os, "geteuid", return_value=owner):
+            return real_read(path)
+
+    def write_owned(path, value, mode):
+        with patch.object(r.os, "geteuid", return_value=owner):
+            return real_write(path, value, mode)
+
+    poll = now.replace(hour=14, minute=59, second=0)
+    session = {}
+    with patch.object(r.os, "geteuid", return_value=0), \
+            patch.object(r, "_json", side_effect=fake_json), \
+            patch.object(r, "inventory", return_value={10}) as inventory, \
+            patch.object(r, "read_cache", side_effect=read_owned) as reads, \
+            patch.object(r, "atomic_json", side_effect=write_owned) as writes, \
+            patch.object(r, "aggregate", wraps=r.aggregate) as counts:
+        assert r.run_once(cache_path, output, poll, session)
+        checkpoint = cache_path.read_bytes()
+        assert r.run_once(cache_path, output, poll + timedelta(seconds=30), session)
+        assert counts.call_count == 1
+        assert json.loads(output.read_bytes())["collected_at"] == r.iso(poll + timedelta(seconds=30))
+        assert r.run_once(cache_path, output, poll + timedelta(minutes=1), session)
+        assert counts.call_count == 2
+        assert json.loads(output.read_bytes())["periods"]["today"]["total"] == 0
+        assert reads.call_count == 1
+        assert [call.args[0] for call in writes.call_args_list] == [cache_path, output, output, output]
+        assert cache_path.read_bytes() == checkpoint
+
+        # A new process recovers from the disk cursor, including the overlap.
+        session = {}
+        assert r.run_once(cache_path, output, poll + timedelta(seconds=90), session)
+        assert inventory.call_args.args[0] == "2026-10-20T14:49:00"
+        assert reads.call_count == 2
+        assert cache_path.read_bytes() == checkpoint
+
+        second = compact(11, when="2026-10-20T15:02:00Z")
+        with patch.object(r, "_json", side_effect=lambda args:
+                          queue if args[0].endswith("squeue") else [raw(first), raw(second)]), \
+                patch.object(r, "inventory", return_value={10, 11}):
+            def fail_checkpoint(path, value, mode):
+                if path == cache_path:
+                    raise OSError("test")
+                write_owned(path, value, mode)
+            with patch.object(r, "atomic_json", side_effect=fail_checkpoint), patch("builtins.print"):
+                assert not r.run_once(cache_path, output, poll + timedelta(minutes=3), session)
+            assert cache_path.read_bytes() == checkpoint
+            fallback = json.loads(output.read_bytes())
+            assert fallback["status"] == "unavailable" and fallback["periods"]["all"]["total"] == 1
+            assert r.run_once(cache_path, output, poll + timedelta(seconds=210), session)
+            assert len(json.loads(cache_path.read_bytes())["records"]) == 2
+            assert json.loads(output.read_bytes())["periods"]["all"]["total"] == 2
+
+# A future submission already present in a report counts when its time arrives.
+future = compact(12, when="2026-10-20T07:00:15Z")
+with patch.object(r, "_json", side_effect=lambda args:
+                  [] if args[0].endswith("squeue") else [raw(future)]), \
+        patch.object(r, "inventory", return_value={12}):
+    cached, summary = r.refresh(initial, now)
+    assert summary["periods"]["today"]["total"] == 0
+    updated, later_summary = r.refresh(cached, now + timedelta(seconds=30), summary)
+    assert updated["records"] is cached["records"] and later_summary["periods"]["today"]["total"] == 1
 
 print("sbatch ranking collector checks passed: KST boundaries, deduplication, scope, cache, failures")

@@ -343,8 +343,10 @@ def atomic_json(path, value, mode):
             os.unlink(name)
 
 
-def refresh(cache, now):
-    if now.timestamp() < cache["last_success"]:
+def refresh(cache, now, previous_summary=None):
+    stamp = now.timestamp()
+    last_success = cache["last_success"]
+    if stamp < last_success:
         raise CollectionError("clock_moved_backwards")
     full = (not cache["last_full"]
             or now.timestamp() - cache["last_full"] >= RECONCILE_SECONDS)
@@ -369,33 +371,53 @@ def refresh(cache, now):
     if not live.issubset(seen):
         raise CollectionError("accounting_scope_incomplete")
     # Full reconciliation reflects records still retained by the accounting DB.
-    records = incoming if full else {**cache["records"], **incoming}
+    records = cache["records"]
+    if full:
+        if incoming != records:
+            records = incoming
+    elif any(records.get(key) != record for key, record in incoming.items()):
+        records = {**records, **incoming}
     if len(records) > MAX_RECORDS:
         raise CollectionError("accounting_too_large")
-    result = aggregate(records.values(), now)
-    updated = {"version": 1, "last_success": now.timestamp(),
-               "last_full": now.timestamp() if full else cache["last_full"],
+    if (previous_summary is not None and records is cache["records"]
+            and datetime.fromtimestamp(last_success, KST).date() == now.astimezone(KST).date()
+            and not any(last_success < record["submit"] <= stamp for record in records.values())):
+        result = {**previous_summary, "collected_at": iso(now)}
+    else:
+        result = aggregate(records.values(), now)
+    updated = {"version": 1, "last_success": stamp,
+               "last_full": stamp if full else cache["last_full"],
                "records": records}
     return updated, result
 
 
-def run_once(cache_path, output_path, now=None):
+def run_once(cache_path, output_path, now=None, session=None):
     now = now or datetime.now(UTC)
-    cache = None
+    if session is None:
+        session = {}
+    cache = session.get("cache")
+    summary = session.get("summary")
     try:
         if os.geteuid() != 0:
             raise CollectionError("root_accounting_reader_required")
-        cache = read_cache(cache_path)
-        updated, result = refresh(cache, now)
-        atomic_json(cache_path, updated, 0o600)
-        atomic_json(output_path, result, 0o644)
+        if cache is None:
+            cache = read_cache(cache_path)
+        updated, result = refresh(cache, now, summary)
+        # Only durable records advance the on-disk cursor. On restart, replay
+        # from that cursor; the in-process cursor can advance on empty polls.
+        if not cache["last_full"] or updated["records"] is not cache["records"]:
+            session.clear()  # Reopen the checkpoint if its replacement fails.
+            atomic_json(cache_path, updated, 0o600)
+        cache, summary = updated, result
+        session.update(cache=cache, summary=summary)
+        atomic_json(output_path, summary, 0o644)
         return True
     except (CollectionError, OSError, ValueError, TypeError, KeyError) as exc:
         try:
             previous_time = (datetime.fromtimestamp(cache["last_success"], UTC)
                              if cache and cache["last_success"] else now)
-            fallback = (aggregate(cache["records"].values(), previous_time)
-                        if cache else aggregate([], now))
+            fallback = (summary.copy() if summary is not None else
+                        aggregate(cache["records"].values() if cache else [], previous_time))
         except (CollectionError, ValueError, TypeError, KeyError):
             fallback = aggregate([], now)
         fallback["status"] = "unavailable"
@@ -439,9 +461,10 @@ def main():
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
             parser.error("unsafe exporter lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        session = {}
         while True:
             started = time.monotonic()
-            success = run_once(args.cache, args.output)
+            success = run_once(args.cache, args.output, session=session)
             if args.once:
                 return 0 if success else 1
             time.sleep(max(1, args.interval - (time.monotonic() - started)))

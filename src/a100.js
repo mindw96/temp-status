@@ -3,6 +3,7 @@
 export const A100_KEY = 'a100:cluster';
 export const A100_MAX_BODY = 1024 * 1024;
 export const A100_STALE_SECONDS = 180;
+const POD_NAME_MAX = 253;
 const ERROR_CODES = new Set([
   'quota_unavailable', 'storage_unavailable', 'jobs_unavailable', 'pods_unavailable',
   'gpu_metrics_unavailable', 'collection_timeout', 'collection_failed'
@@ -27,9 +28,9 @@ function list(value, max, label) {
   if (!Array.isArray(value) || value.length > max) throw new Error(`Invalid ${label}`);
   return value;
 }
-function identity(value, label) {
-  const clean = string(value);
-  if (!clean || typeof value !== 'string' || value.length > 128) throw new Error(`Invalid ${label}`);
+function identity(value, label, max = 128) {
+  const clean = string(value, max);
+  if (!clean || typeof value !== 'string' || value.length > max) throw new Error(`Invalid ${label}`);
   return clean;
 }
 function reading(value, fields) {
@@ -56,7 +57,7 @@ export function validateA100Report(payload) {
     ids.add(id);
     const pods = list(job.pods ?? [], 64, 'pods').map(pod => {
       if (!object(pod)) throw new Error('Invalid pod');
-      return {name: identity(pod.name, 'pod name'), phase: STATES.get(string(pod.phase).toLowerCase()) || 'Unknown',
+      return {name: identity(pod.name, 'pod name', POD_NAME_MAX), phase: STATES.get(string(pod.phase).toLowerCase()) || 'Unknown',
         restarts: integer(pod.restarts, Number.MAX_SAFE_INTEGER)};
     }).filter(pod => pod.phase === 'Running');
     const gpuIds = new Set();
@@ -68,10 +69,10 @@ export function validateA100Report(payload) {
       gpuIds.add(uuid);
       return {uuid, name: string(gpu.name, 120), utilization_pct: numeric(gpu.utilization_pct, 100),
         memory_used_mib: numeric(gpu.memory_used_mib, 1e9), memory_total_mib: numeric(gpu.memory_total_mib, 1e9),
-        collected_at: timestamp(gpu.collected_at), pod: string(gpu.pod), container: string(gpu.container)};
+        collected_at: timestamp(gpu.collected_at), pod: string(gpu.pod, POD_NAME_MAX), container: string(gpu.container)};
     });
     return {
-      id, name: string(job.name, 250), owner: string(job.owner, 80),
+      id, name: string(job.name, POD_NAME_MAX), owner: string(job.owner, 80),
       status: STATES.get(string(job.status).toLowerCase()) || 'Unknown',
       // Kubernetes reason codes are identifiers, never arbitrary event messages.
       reason: typeof job.reason === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,99}$/.test(job.reason) ? job.reason : '',

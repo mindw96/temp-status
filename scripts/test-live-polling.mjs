@@ -305,6 +305,96 @@ assert.equal(completed.evaluate('nodes[0].stale'), false);
 assert.match(completed.element('#job-rows').innerHTML, /No jobs in the latest report/);
 assert.equal(completed.element('#connection-status').hidden, true);
 
+// Server timestamps drive report age, while the local clock drives the refresh cadence.
+for (const offset of [-300000, 300000]) {
+  const client = browser({hidden: true});
+  const shifted = allocationSnapshot(client);
+  shifted.serverTime = shifted.nodes[0].receivedAt + offset;
+  shifted.nodes[0].receivedAt = shifted.slurm.receivedAt = shifted.serverTime;
+  shifted.slurm.data.gpu_rules = {status:'ok', collected_at:new Date(shifted.serverTime).toISOString(), pools:[]};
+  client.responses.push({status:200, body:shifted});
+  await client.visibility(false);
+  assert.equal(client.evaluate('nodeStatus(nodes[0]).connection'), 'On');
+  assert.equal(client.evaluate('nodes[0].slurmFresh && nodes[0].gpus[0].allocated'), true);
+  assert.match(client.evaluate('gpuRulesMarkup()'), /Pool limits/);
+  assert.equal(client.element('#jobs-freshness').hidden, true);
+  assert.equal(client.state().nextAttemptAt - client.requests[0].at, 30000);
+  await client.advance(5000);
+  client.responses.push({status:200, body:{serverTime:shifted.serverTime + 5000, nodes:[], slurm:null}});
+  await client.element('#retry-live').onclick();
+  assert.equal(client.state().errorKind, 'incomplete');
+  assert.equal(client.evaluate('ageText(liveState.snapshot.slurm.receivedAt)'), '5s ago');
+}
+
+// The last known rows remain inspectable, but old or unreachable Slurm cannot provide current counts.
+const lastQueue = browser({hidden:true});
+const oldQueue = allocationSnapshot(lastQueue);
+oldQueue.slurm.receivedAt -= 600000;
+lastQueue.responses.push({status:200, body:oldQueue});
+await lastQueue.visibility(false);
+assert.equal(lastQueue.evaluate('nodeStatus(nodes[0]).connection'), 'On');
+assert.equal(lastQueue.element('#jobs-freshness').hidden, false);
+assert.ok(lastQueue.element('#jobs-freshness').textContent.includes(lastQueue.evaluate('clockText(liveState.snapshot.slurm.receivedAt)')));
+assert.match(lastQueue.element('#job-rows').innerHTML, /Training/);
+for (const selector of ['#job-count','#running-jobs','#pending-jobs','#total-jobs']) {
+  assert.equal(lastQueue.element(selector).textContent, '—');
+}
+assert.match(lastQueue.element('#result-count').textContent, /last reported/i);
+oldQueue.slurm.data.squeue = [];
+lastQueue.responses.push({status:200, body:oldQueue});
+await lastQueue.advance(30000);
+assert.match(lastQueue.element('#job-rows').innerHTML, /No jobs in the last received report/);
+lastQueue.responses.push({status:200, body:lastQueue.snapshot()});
+await lastQueue.advance(30000);
+assert.equal(lastQueue.element('#jobs-freshness').hidden, true);
+assert.equal(lastQueue.element('#running-jobs').textContent, 1);
+
+// Open dialogs track the same snapshot without reopening, scrolling to top, or reporting a missing job as completed after an error.
+const details = browser({hidden:true});
+details.responses.push({status:200, body:allocationSnapshot(details)});
+await details.visibility(false);
+const dialog = details.element('#detail-dialog'), content = details.element('#dialog-content');
+let opens = 0;
+dialog.showModal = () => {dialog.open = true; opens++;};
+details.evaluate("showJob('1')");
+dialog.scrollTop = 25;
+assert.match(content.innerHTML, /Server1 \/ GPU 0/);
+const changed = allocationSnapshot(details);
+changed.slurm.data.squeue[0].name = 'Renamed job';
+details.responses.push({status:200, body:changed});
+await details.advance(30000);
+assert.match(content.innerHTML, /Renamed job/);
+assert.equal(opens, 1);
+assert.equal(dialog.scrollTop, 25);
+details.responses.push({networkError:true});
+await details.advance(30000);
+assert.match(content.innerHTML, /Slurm data stale/);
+assert.doesNotMatch(content.innerHTML, /Server1 \/ GPU 0|Job no longer reported/);
+assert.equal(details.element('#running-jobs').textContent,'—');
+const finished = details.snapshot();
+finished.slurm.data.squeue = [];
+details.responses.push({status:200, body:finished});
+await details.advance(5000);
+await details.element('#retry-live').onclick();
+assert.match(content.innerHTML, /Job no longer reported/);
+assert.doesNotMatch(content.innerHTML, /Renamed job|Server1 \/ GPU 0|<dd>Running/);
+assert.equal(opens,1);
+details.evaluate("showNode('devbox')");
+dialog.scrollTop = 42;
+assert.match(content.innerHTML, /Fresh report/);
+const aged = details.snapshot();
+aged.nodes[0].receivedAt -= 600000;
+details.responses.push({status:200, body:aged});
+await details.advance(30000);
+assert.match(content.innerHTML, /Server Off/);
+assert.match(content.innerHTML, /Compute —/);
+assert.equal(dialog.scrollTop,42);
+assert.equal(opens,2);
+details.responses.push({status:200, body:{nodes:[], slurm:{receivedAt:aged.slurm.receivedAt,data:{sinfo:[],squeue:[]}}}});
+await details.advance(30000);
+assert.match(content.innerHTML, /Node report unavailable/);
+assert.doesNotMatch(content.innerHTML, /Compute|Training/);
+
 // A newly opened page has nothing to retain. Empty initial startup is still a
 // normal waiting state, not a request failure or a sample-data fallback.
 const emptyStartup = browser({hidden: true});

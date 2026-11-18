@@ -190,6 +190,7 @@ section[id]{scroll-margin-top:24px}
 .panel.jobs-panel:hover{transform:none}
 .jobs-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding:20px 22px 0}
 .jobs-header>.title-row{flex-shrink:0}
+#jobs-freshness{margin:6px 22px 0}
 .jobs-tools{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
 .jobs-filters{display:flex;align-items:center;gap:8px;min-width:0}
 .job-filter{display:block;width:150px;min-width:0}

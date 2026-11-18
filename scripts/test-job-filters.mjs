@@ -518,18 +518,22 @@ const vacantCard = evaluate(`(() => {
 })()`);
 assert.equal(cardOccupied(vacantCard), false);
 assert.equal(cardUnallocated(vacantCard), true, 'A fresh mapped GPU with no allocation is gray');
-assert.equal(cardUnallocated(evaluate(`(() => {
-  const node = nodes.find(n => n.id === 'server2'), previous = jobs[0].raw.gpu_allocations;
-  jobs[0].raw.gpu_allocations = null;
-  try { return gpuBlockMarkup(node, node.gpus[1]); }
-  finally { jobs[0].raw.gpu_allocations = previous; }
-})()`)), false, 'An incomplete job allocation map cannot prove a GPU is unallocated');
-assert.equal(cardUnallocated(evaluate(`(() => {
-  const node = nodes.find(n => n.id === 'server2');
-  jobs.push({state:'RUNNING', target:'server2', raw:{req_gpus:'', alloc_gpus:'', gpu_allocations:null}});
-  try { return gpuBlockMarkup(node, node.gpus[1]); }
-  finally { jobs.pop(); }
-})()`)), true, 'A job with no GPU request does not suppress an unallocated slot');
+const emptySlot = server => evaluate(`(() => {
+  const node = nodes.find(n => n.id === ${JSON.stringify(server)});
+  return gpuBlockMarkup(node, node.gpus[1]);
+})()`);
+evaluate(`liveState.snapshot.slurm.data.squeue.push({
+  job_id:'77701', job_state:'R', node_list_or_reason:'server2', req_gpus:'1', alloc_gpus:'1', gpu_allocations:null
+}); normalizeSnapshot(liveState.snapshot);`);
+assert.equal(cardUnallocated(emptySlot('server2')), false);
+assert.match(emptySlot('server2'), /<span class="gpu-job-status">Allocation unavailable<\/span>/);
+evaluate("showNode('server2')");
+assert.match(element('#dialog-content').innerHTML, /<span class="gpu-job-empty">Allocation unavailable<\/span>/);
+assert.equal(cardUnallocated(emptySlot('ubuntu')), true, 'Missing Server2 indices do not affect another server');
+evaluate(`Object.assign(liveState.snapshot.slurm.data.squeue.at(-1), {req_gpus:'', alloc_gpus:''});
+  normalizeSnapshot(liveState.snapshot);`);
+assert.equal(cardUnallocated(emptySlot('server2')), true, 'A job with no GPU request does not suppress an unallocated slot');
+evaluate('liveState.snapshot.slurm.data.squeue.pop(); normalizeSnapshot(liveState.snapshot);');
 for (const override of ["{stale:true}", "{slurmFresh:false}", "{isCloud:true}"]) {
   assert.equal(cardUnallocated(evaluate(`(() => {
     const node = nodes.find(n => n.id === 'server2');

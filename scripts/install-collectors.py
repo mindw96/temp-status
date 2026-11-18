@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,24 @@ def private_write(path, content):
     path.write_text(content)
     path.chmod(0o600)
 
+def existing_options(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd) as config_file:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Existing collector config must be a regular file")
+        try:
+            previous = json.load(config_file)
+        except (ValueError, RecursionError):
+            raise ValueError("Cannot read the existing collector config as JSON") from None
+    if not isinstance(previous, dict):
+        raise ValueError("Existing collector config must be a JSON object")
+    # Retain local bridge options; connection settings and credentials come from this install.
+    return {key: previous[key] for key in ("server_name", "disk_path", "report_interval_sec",
+                                            "fun_jobs_path", "sbatch_rankings_path") if key in previous}
+
 def main():
     os.umask(0o077)
     payload = json.load(sys.stdin)
@@ -90,7 +109,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".cloudflare-status-", dir=AGENT_DIR) as temp:
         stage = Path(temp)
         private_write(stage / "collector_bridge.py", payload["bridge"])
-        private_write(stage / "config.json", json.dumps(payload["config"]))
+        config = {**existing_options(base / "config.json"), **payload["config"]}
+        private_write(stage / "config.json", json.dumps(config))
         compile(payload["bridge"], "collector_bridge.py", "exec")
         for kind, unit in zip(kinds, units):
             private_write(stage / unit, unit_text(kind, base, python_bin))

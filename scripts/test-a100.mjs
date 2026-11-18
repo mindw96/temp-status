@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {Readable} from 'node:stream';
 import worker from '../dist/server/index.js';
 import {a100Snapshot, validateA100Report} from '../src/a100.js';
 import {localDB} from './local-db.mjs';
@@ -65,6 +66,22 @@ try {
   assert.equal(JSON.stringify(primary).includes('hawk04'), false);
   assert.equal(JSON.stringify(current).includes('lab-server'), false);
   assert.equal(JSON.stringify(current).includes('lab-job'), false);
+
+  // Running standalone Pods use the Pod name as the displayed job name too.
+  const podNames = [[63, 63, 2], [63, 63, 63, 61]].map(parts => parts.map(n => 'a'.repeat(n)).join('.'));
+  for (const name of podNames) {
+    const longPod = structuredClone(report.jobs[0]);
+    Object.assign(longPod, {id: 'standalone-pod-uid', name});
+    longPod.pods[0].name = name;
+    longPod.gpus[0].pod = name;
+    assert.equal((await post({...report, jobs: [...report.jobs, longPod]})).status, 200);
+    const saved = (await snapshot()).report;
+    assert.deepEqual(saved.jobs[0], report.jobs[0]);
+    assert.deepEqual(saved.jobs[1], longPod);
+    assert.deepEqual(saved.storage, report.storage);
+    assert.deepEqual(saved.quota, report.quota);
+  }
+  assert.equal((await post({...report, jobs: [{...report.jobs[0], pods: [{name: podNames[1] + 'b'}]}]})).status, 400);
 
   // Legacy collectors may still send historical/queued rows during rollout.
   // Only Running jobs and their Running Pods are stored and sent to browsers.
@@ -178,7 +195,9 @@ try {
     assert.equal((await fetch(base + path, {method: 'HEAD'})).status, 200);
   }
   assert.equal(etags[0], etags[1]); assert.equal(etags[0], etags[2]);
-  const oversized = await fetch(base + '/api/a100/report', {method: 'POST', headers: {'X-Status-Token': token}, body: ' '.repeat(1024 * 1024 + 1)});
+  // Stream the oversized body so the 413 is received after its bytes have been sent.
+  const oversized = await fetch(base + '/api/a100/report', {method: 'POST', headers: {'X-Status-Token': token},
+    body: Readable.from([Buffer.alloc(1024 * 1024 + 1, 32)]), duplex: 'half'});
   assert.equal(oversized.status, 413);
 } finally {await close(server);}
 server = await listen(undefined);
