@@ -115,6 +115,7 @@ const gpuJobPools = new Map([
   ['server4:lg_s4_leeki', {label:'LeeKI', title:'LeeKI allocation'}]
 ]);
 const ndmiGpuIndices = ['0', '1'];
+const hiddenRulePools = new Set(['lg_s1_leesh', 'lg_s2_chunmei', 'lg_s4_leeki', 'lg_s4_zuchi']);
 function gpuRulesMarkup() {
   const slurm = liveState.snapshot?.slurm, rules = slurm?.data?.gpu_rules;
   const collectedAt = typeof rules?.collected_at === 'string' ? Date.parse(rules.collected_at) : NaN;
@@ -124,7 +125,8 @@ function gpuRulesMarkup() {
   if (!current) return `${heading}<p class="dialog-subtitle" role="status">Current GPU rules unavailable.</p>`;
   const servers = [['devbox', 'lg_s1_'], ['server2', 'lg_s2_'], ['ubuntu', 'lg_s3_'], ['server4', 'lg_s4_']];
   return `${heading}<p class="dialog-subtitle">Pool limits · Updated ${esc(clockText(collectedAt))}</p><div class="research-groups">${servers.map(([node, prefix]) => {
-    const pools = rules.pools.filter(pool => typeof pool?.qos === 'string' && pool.qos.startsWith(prefix) && !/_(open|cpu)$/.test(pool.qos) && pool.qos !== 'lg_s4_zuchi');
+    const pools = rules.pools.filter(pool => typeof pool?.qos === 'string' && pool.qos.startsWith(prefix)
+      && !/_(open|cpu)$/.test(pool.qos) && !hiddenRulePools.has(pool.qos));
     const rows = pools.map(pool => {
       const label = gpuJobPools.get(`${node}:${pool.qos}`)?.label || (pool.qos === 'lg_s3_shared' ? 'Shared' : pool.qos);
       const count = Number.isInteger(pool.gpus) && pool.gpus >= 0 && pool.gpus <= 10000
