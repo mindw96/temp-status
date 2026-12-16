@@ -186,7 +186,8 @@ section[id]{scroll-margin-top:24px}
 .gpu-process-count{flex-shrink:0;white-space:nowrap;font-size:11px;color:var(--text-tertiary)}
 
 /* Keep the filters and search compact. */
-.jobs-panel{overflow:hidden;min-width:0;margin-bottom:24px}
+/* Let the pager scroll above the fixed 44px Ranking button. */
+.jobs-panel{overflow:hidden;min-width:0;margin-bottom:calc(48px + max(20px, env(safe-area-inset-bottom)))}
 .panel.jobs-panel:hover{transform:none}
 .jobs-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding:20px 22px 0}
 .jobs-header>.title-row{flex-shrink:0}
