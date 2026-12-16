@@ -267,19 +267,29 @@ class Metrics(unittest.TestCase):
         self.assertEqual(rows[0]["id"], "pod-id")
         self.assertEqual(len(targets["pod-id"]), 1)
 
-    def test_storage_cached_for_five_minutes(self):
+    def test_storage_retries_skipped_poll_then_caches_for_five_minutes(self):
         def run(args):
             if args[0].endswith("mmlsquota"):
                 self.storage_calls += 1
                 return QUOTA
             if "resourcequota" in args:
+                if clock.return_value == 0:
+                    clock.return_value = 25  # The first poll used its entire budget.
                 return json.dumps({"status": {"hard": {"requests.nvidia.com/gpu": "8"}, "used": {"requests.nvidia.com/gpu": "0"}}})
             return '{"items":[]}'
         self.storage_calls = 0
         collector = agent.Collector(runner=run)
-        collector.collect()
-        collector.collect()
-        self.assertEqual(self.storage_calls, 1)
+        with patch.object(agent.time, "monotonic", return_value=0) as clock:
+            self.assertIn("collection_timeout", collector.collect()["errors"])
+            self.assertEqual(self.storage_calls, 0)
+            clock.return_value = 30
+            self.assertIsNone(collector.collect()["storage"]["error"])
+            clock.return_value = 329
+            collector.collect()
+            self.assertEqual(self.storage_calls, 1)
+            clock.return_value = 330
+            collector.collect()
+            self.assertEqual(self.storage_calls, 2)
 
 
 class Configuration(unittest.TestCase):

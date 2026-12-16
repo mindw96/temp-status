@@ -116,6 +116,11 @@ assert bridge.slurm_job_request({'cpus': optional(12), 'memory_per_node': option
 assert bridge.slurm_job_request({'memory_per_node': optional(0, present=False),
                                 'memory_per_cpu': optional(2048)}) == {
     'req_mem': '2048M', 'req_mem_scope': 'cpu'}
+# The dashboard accepts decimal MiB, not rounded scientific notation.
+for scope in ('node', 'cpu'):
+    for mib in (1048576, 1048576.5):
+        assert bridge.slurm_job_request({'memory_per_' + scope: optional(mib)}) == {
+            'req_mem': f'{mib}M', 'req_mem_scope': scope}
 assert bridge.slurm_job_request({'tres_req_str': 'cpu=2,mem=512000',
                                 'memory_per_node': optional(0)}) == {
     'req_cpus': '2', 'req_mem': '0M', 'req_mem_scope': 'node'}

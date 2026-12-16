@@ -461,7 +461,9 @@ class Collector:
             except (CollectionError, ValueError, TypeError, KeyError):
                 errors.append("jobs_unavailable")
         now = time.monotonic()
-        if self.last_storage_attempt is None or now - self.last_storage_attempt >= self.storage_interval:
+        # An exhausted poll cannot start mmlsquota. Leave it due for the next poll.
+        if now < self.deadline and (self.last_storage_attempt is None
+                                    or now - self.last_storage_attempt >= self.storage_interval):
             self.last_storage_attempt = now
             try:
                 output = self.runner(["/usr/lpp/mmfs/bin/mmlsquota", "-u", self.quota_user,

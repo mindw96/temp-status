@@ -5,6 +5,7 @@ This wrapper is opt-in; it does not install services or edit existing agents.
 """
 import argparse
 from datetime import datetime, timezone
+from decimal import Decimal
 import fcntl
 import importlib.util
 import json
@@ -488,10 +489,10 @@ def slurm_job_request(job):
         if re.fullmatch(r"\d+(?:\.\d+)?[KMGTPE]?", memory, re.IGNORECASE):
             result.update(req_mem=memory.upper() if re.search(r"[A-Za-z]", memory) else memory + "M",
                           req_mem_scope="total")
-        elif node_memory is not None:
-            result.update(req_mem=f"{node_memory:g}M", req_mem_scope="node")
-        elif cpu_memory is not None:
-            result.update(req_mem=f"{cpu_memory:g}M", req_mem_scope="cpu")
+        elif node_memory is not None or cpu_memory is not None:
+            mib, scope = (node_memory, "node") if node_memory is not None else (cpu_memory, "cpu")
+            # Keep large MiB requests exact and in the dashboard's decimal syntax.
+            result.update(req_mem=f"{Decimal(str(mib)).normalize():f}M", req_mem_scope=scope)
     allocations = slurm_gpu_allocations(job, slurm_gpu_count(job.get("tres_alloc_str")))
     if allocations is not None:
         result["gpu_allocations"] = allocations

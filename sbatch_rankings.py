@@ -354,11 +354,10 @@ def refresh(cache, now, previous_summary=None):
              datetime.fromtimestamp(max(0, cache["last_success"] - 600), UTC)
              .strftime("%Y-%m-%dT%H:%M:%S"))
     queue = _json(["/usr/bin/squeue", "-a", "--json"])
-    live = {queue_identity(job) for job in queue}
-    ids = inventory(start, now) | {job_id for job_id, _ in live}
-    seen = set()
+    missing_live = {queue_identity(job) for job in queue}
+    missing_ids = inventory(start, now) | {job_id for job_id, _ in missing_live}
     incoming = {}
-    ordered_ids = sorted(ids)
+    ordered_ids = sorted(missing_ids)
     for offset in range(0, len(ordered_ids), BATCH_SIZE):
         batch = ordered_ids[offset:offset + BATCH_SIZE]
         # With explicit IDs, sacct also returns jobs that are not yet eligible.
@@ -366,9 +365,11 @@ def refresh(cache, now, previous_summary=None):
                       "-S", "2000-01-01", "-E", now.strftime("%Y-%m-%dT%H:%M:%S"),
                       "-j", ",".join(map(str, batch)), "--json"])
         for record in compact_batch(jobs, now):
-            seen.add((record["id"], record["user"]))
+            missing_ids.discard(record["id"])
+            missing_live.discard((record["id"], record["user"]))
             incoming[record["sluid"]] = record
-    if not live.issubset(seen):
+    # Completed jobs must also have details before replacing the checkpoint.
+    if missing_ids or missing_live:
         raise CollectionError("accounting_scope_incomplete")
     # Full reconciliation reflects records still retained by the accounting DB.
     records = cache["records"]

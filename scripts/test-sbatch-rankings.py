@@ -153,6 +153,16 @@ with patch.object(r, "_json", side_effect=fake_json), patch.object(r, "inventory
     assert inventory.call_args.args[0] == "2000-01-01"
     assert reconciled["last_full"] > cache["last_full"]
 
+# A held array task can be absent from the state-filtered inventory. Query
+# its raw ID too, and count the whole array (including a restart) just once.
+pending = [{"job_id": 20, "user_name": array[0]["user"], "job_state": ["PENDING"]}]
+with patch.object(r, "_json", side_effect=[pending, [raw(item) for item in array]]) as query, \
+        patch.object(r, "inventory", return_value={21, 22, 23}):
+    _, result = r.refresh(initial, now)
+    arguments = query.call_args.args[0]
+    assert arguments[arguments.index("-j") + 1] == "20,21,22,23"
+    assert result["periods"]["all"]["total"] == 1
+
 # Missing another current user's accounting record must never become a Top 5
 # of just the current SSH account, even when sacct exits successfully.
 with patch.object(r, "_json", side_effect=[
@@ -277,6 +287,24 @@ with tempfile.TemporaryDirectory() as directory:
             assert r.run_once(cache_path, output, poll + timedelta(seconds=210), session)
             assert len(json.loads(cache_path.read_bytes())["records"]) == 2
             assert json.loads(output.read_bytes())["periods"]["all"]["total"] == 2
+
+        # A completed job still listed in the inventory vanished from the
+        # detail response. Neither incremental nor full polls may advance.
+        checkpoint = cache_path.read_bytes()
+        last_good = session["cache"].copy()
+        full_poll = poll + timedelta(hours=7)
+        with patch.object(r, "inventory", return_value={10, 11}), patch("builtins.print"):
+            for when in (poll + timedelta(minutes=4), full_poll):
+                assert not r.run_once(cache_path, output, when, session)
+                assert session["cache"] == last_good and cache_path.read_bytes() == checkpoint
+                fallback = json.loads(output.read_bytes())
+                assert fallback["error_code"] == "accounting_scope_incomplete"
+                assert fallback["status"] == "unavailable" and fallback["periods"]["all"]["total"] == 2
+                assert fallback["collected_at"] == r.iso(poll + timedelta(seconds=210))
+        # Once the inventory also drops the job, full reconciliation can remove it.
+        assert r.run_once(cache_path, output, full_poll + timedelta(seconds=30), session)
+        assert set(json.loads(cache_path.read_bytes())["records"]) == {first["sluid"]}
+        assert json.loads(output.read_bytes())["periods"]["all"]["total"] == 1
 
 # A future submission already present in a report counts when its time arrives.
 future = compact(12, when="2026-10-20T07:00:15Z")
