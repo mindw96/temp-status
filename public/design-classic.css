@@ -203,3 +203,156 @@
   @media (prefers-reduced-motion: reduce) { .header-badge::before { animation: none } }
   @media (forced-colors: active) { .classic-title span { color: CanvasText } }
 }
+
+/* Shared Classic controls and overlays for both dashboards. */
+:root[data-design-version="classic"] {
+  --action-ink: #244cae;
+  --action-icon: #365de1;
+  --action-edge: rgba(85,104,210,.24);
+  --action-glass: linear-gradient(115deg, rgba(235,246,255,.94), rgba(242,236,255,.9));
+  --action-shadow: inset 0 1px var(--glass-inset), 0 3px 10px rgba(63,78,160,.1);
+  --selected: linear-gradient(115deg, #1466d8, #7640ce);
+  --accent-wash: rgba(77,100,216,.09);
+  --overlay-bg: linear-gradient(130deg, #e6f2ffe8, #f5f0fff5 48%, #ecfbf8f2);
+  --overlay-shadow: inset 0 1px var(--glass-inset), 0 18px 60px rgba(34,42,89,.22);
+  --overlay-muted: #53617a;
+  --overlay-card: rgba(255,255,255,.65);
+  --title-ink: linear-gradient(110deg, #1855bd, #7538bb);
+  --scrim: rgba(22,30,70,.28);
+  &[data-theme="dark"] {
+    --action-ink: #dfebff;
+    --action-icon: #a6caff;
+    --action-edge: rgba(156,176,255,.34);
+    --action-glass: linear-gradient(115deg, rgba(32,55,92,.94), rgba(55,44,88,.92));
+    --action-shadow: inset 0 1px var(--glass-inset), 0 3px 12px rgba(0,0,0,.22);
+    --accent-wash: rgba(142,165,255,.16);
+    --overlay-bg: linear-gradient(130deg, #17294af5, #221e3af5 48%, #122732f5);
+    --overlay-shadow: inset 0 1px var(--glass-inset), 0 20px 64px rgba(0,0,0,.48);
+    --overlay-muted: #c0cae3;
+    --overlay-card: rgba(255,255,255,.065);
+    --title-ink: linear-gradient(110deg, #91dcff, #d9b6ff);
+    --scrim: rgba(4,6,22,.59);
+  }
+
+  :is(.header-action, .sbatch-rankings-launcher, .reset-job-filters, .pagination button,
+      .waiting-nodes button, .icon-button, .sbatch-rankings-close) {
+    color: var(--action-ink);
+    background: var(--action-glass);
+    border: 1px solid var(--action-edge);
+    box-shadow: var(--action-shadow);
+    transition: border-color .18s, box-shadow .18s, transform .18s;
+    svg { color: var(--action-icon) }
+    &:is(:hover, :focus-visible):not(:disabled) {
+      border-color: var(--action-icon);
+      box-shadow: var(--action-shadow), 0 0 0 3px var(--accent-wash);
+      @media (prefers-reduced-motion: no-preference) { transform: translateY(-1px) }
+    }
+    &:active:not(:disabled) { transform: none; box-shadow: inset 0 1px 4px var(--action-edge) }
+    &:disabled {
+      color: var(--text-tertiary);
+      background: var(--pill-bg);
+      border-color: var(--divider);
+      box-shadow: none;
+      opacity: 1;
+      svg { color: inherit }
+    }
+  }
+  .waiting-nodes button { border-radius: 99px; padding-inline: 14px; text-decoration: none }
+  .pagination button, .table-arrow { border-radius: 50% }
+  .jobs-table td:last-child:has(.table-arrow) { padding-inline: 9px }
+  .table-arrow { width: 30px; background: var(--accent-wash); color: var(--action-ink) }
+  .table-arrow:hover, .job-sort-button:is(.is-active, :hover) { color: var(--action-icon) }
+  .job-sort-button.is-active .job-sort-indicator { color: inherit }
+  :is(.job-filter select, .search, .a100-filters select, .a100-filters input) {
+    border-color: var(--action-edge);
+    background: var(--overlay-card);
+    box-shadow: inset 0 1px 3px var(--accent-wash);
+    &:is(:hover, :focus-within) { border-color: var(--action-icon) }
+  }
+  .search svg, .search kbd { color: var(--action-icon) }
+  :is(.job-filter, .a100-filters) select:has(option:checked:not([value=""])) {
+    color: var(--action-ink); background: var(--action-glass);
+  }
+
+  /* Slurm uses pressed buttons, Ranking uses a keyboard-operated tablist. */
+  .jobs-tabs, .sbatch-rankings-tabs {
+    gap: 3px; padding: 4px; border-radius: 14px;
+    border: 1px solid var(--action-edge); background: var(--accent-wash);
+    button {
+      justify-content: center; border: 0; border-radius: 10px; color: var(--text-secondary);
+      &:hover { background: var(--overlay-card); color: var(--action-ink) }
+      &:focus-visible { outline-width: 2px; outline-offset: 1px }
+    }
+  }
+  .jobs-tabs { width: fit-content; margin-bottom: 14px }
+  .jobs-tabs button { padding: 7px 12px }
+  .jobs-tabs button span { color: var(--action-ink); background: var(--accent-wash) }
+  .jobs-tabs button.active, .sbatch-rankings-tabs button[aria-selected="true"],
+  .sbatch-rankings-launcher[aria-expanded="true"] {
+    background: var(--selected); color: white; box-shadow: 0 2px 6px rgba(48,54,154,.22);
+    svg { color: inherit }
+  }
+  .jobs-tabs button.active span { background: rgba(255,255,255,.18); color: inherit }
+
+  /* Layered glass behind the native dialogs and the floating ranking panel. */
+  dialog::backdrop { background: var(--scrim) }
+  dialog, .sbatch-rankings-panel {
+    background: var(--overlay-bg); border-color: var(--glass-border);
+    box-shadow: var(--overlay-shadow);
+    --text-tertiary: var(--overlay-muted);
+  }
+  .dialog-head { margin-bottom: 6px }
+  .dialog-head .eyebrow {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11px; font-weight: 600; color: var(--action-ink);
+    &::before {
+      content: ""; width: 22px; height: 3px; border-radius: 4px;
+      background: linear-gradient(100deg, var(--accent-blue), var(--accent-purple));
+    }
+  }
+  :is(#dialog-title, #a100-dialog-title, .sbatch-rankings-heading h2) {
+    width: fit-content; max-width: 100%; font-weight: 600;
+    @supports (background-clip: text) {
+      background: var(--title-ink); background-clip: text; color: transparent;
+    }
+  }
+  :is(.research-group, .detail-grid > div, .dialog-gpu, .a100-dialog-pod, #dialog-content .node-storage) {
+    border: 1px solid var(--glass-border); border-radius: 12px; background: var(--overlay-card);
+    box-shadow: inset 0 1px var(--glass-inset), 0 3px 10px rgba(30,45,95,.045);
+  }
+  .research-groups { gap: 10px }
+  .research-group { padding: 12px 14px }
+  .research-group-heading { margin-bottom: 7px }
+  .research-group-heading h3, .dialog-gpu > strong { color: var(--action-ink); font-weight: 600 }
+  .research-group-heading .count-chip, .sbatch-rankings-position {
+    color: var(--action-ink); background: var(--accent-wash);
+  }
+  .gpu-rule-pools dd, .sbatch-rankings-count { color: var(--action-ink); font-weight: 600 }
+  .detail-grid {
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    background: none; border: 0; gap: 8px; margin-block: 16px;
+  }
+  .detail-grid > div { padding: 11px 13px }
+  .detail-grid > div:last-child:nth-child(odd) { grid-column: 1 / -1 }
+  .detail-grid dt { font-size: 12px; font-weight: 500 }
+  .detail-grid dd { font-weight: 500 }
+  .sbatch-rankings-position { display: grid; place-items: center; height: 20px; border-radius: 50% }
+  .sbatch-rankings-record:first-child .sbatch-rankings-position { background: var(--selected); color: white }
+  .sbatch-rankings-footer { background: var(--accent-wash) }
+
+  @media (max-width: 480px) {
+    .jobs-tabs { width: auto; margin-inline: 12px; gap: 2px }
+    .jobs-tabs button { flex: 1; white-space: nowrap; font-size: 12px; gap: 4px; padding-inline: 2px }
+    .jobs-tabs button span { padding-inline: 4px }
+    .research-group, .detail-grid > div { padding: 10px }
+    .sbatch-rankings-tabs { margin-inline: 12px }
+  }
+  @media (max-width: 360px) {
+    .jobs-tabs button { flex-direction: column; gap: 2px }
+    .sbatch-rankings-tabs button { font-size: 11px }
+  }
+  @media (forced-colors: active) {
+    :is(#dialog-title, #a100-dialog-title, .sbatch-rankings-heading h2) { color: CanvasText }
+    .jobs-tabs button.active, .sbatch-rankings-tabs button[aria-selected="true"] { outline: 2px solid Highlight }
+  }
+}
