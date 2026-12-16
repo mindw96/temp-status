@@ -21,7 +21,6 @@ function slurmResources(node) {
 }
 const stateNames = {R: 'RUNNING', PD: 'PENDING', CG: 'COMPLETING', S: 'SUSPENDED', CF: 'CONFIGURING', CD: 'COMPLETED', F: 'FAILED', CA: 'CANCELLED', TO: 'TIMEOUT'};
 const stateLabels = {RUNNING: 'Running', PENDING: 'Pending', COMPLETING: 'Completing', SUSPENDED: 'Suspended', CONFIGURING: 'Configuring', COMPLETED: 'Completed', FAILED: 'Failed', CANCELLED: 'Cancelled', TIMEOUT: 'Timed out'};
-Object.assign(reasons, {ReqNodeNotAvail: 'Requested node unavailable', QOSMaxGRESPerUser: 'User GPU limit', JobHeldUser: 'Held by user', DependencyNeverSatisfied: 'Dependency cannot be satisfied', BeginTime: 'Waiting for scheduled start'});
 const kstClock = new Intl.DateTimeFormat('en-GB', {month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Seoul'});
 const clockText = at => Number.isFinite(at) ? kstClock.format(at) + ' KST' : 'Not received';
 function ageText(at) {
@@ -55,6 +54,13 @@ function normalizeSnapshot(snapshot) {
   const reported = new Map(snapshot.nodes.map(n => [n.data.server_name, n]));
   const sinfo = snapshot.slurm?.data.sinfo || [];
   const slurmFresh = fresh(snapshot.slurm?.receivedAt);
+  // A failed or missing poll is not proof that a pinned job left the queue.
+  if (slurmFresh && pinnedJobs.size) {
+    const current = new Set(jobs.map(jobKey));
+    const count = pinnedJobs.size;
+    for (const key of pinnedJobs) if (!current.has(key)) pinnedJobs.delete(key);
+    if (pinnedJobs.size !== count) saveJobPrefs();
+  }
   // Discard pending and stale queue entries once, before resolving every device.
   const gpuJobs = slurmFresh ? jobs.filter(canHoldGpuAllocation) : [];
   const names = new Set([...sinfo.map(n => n.name || n.hostname), ...reported.keys()]);
@@ -124,25 +130,85 @@ const gpuJobPools = new Map([
 ]);
 const ndmiGpuIndices = ['0', '1'];
 const hiddenRulePools = new Set(['lg_s1_leesh', 'lg_s2_chunmei', 'lg_s4_leeki', 'lg_s4_zuchi']);
-function gpuRulesMarkup() {
+// Only Slurm charges a QoS. A user's research group, requested count and
+// observed GPU processes cannot identify the pool that was charged.
+function ruleAllocations(node, activeJobs) {
+  const counts = new Map();
+  for (const job of activeJobs) {
+    const {qos, gpu_allocations, alloc_gpus} = job.raw;
+    let count;
+    if (Array.isArray(gpu_allocations)) {
+      const entry = gpu_allocations.find(entry => entry?.node === node);
+      if (!entry) continue;
+      count = Array.isArray(entry.gres_indices) ? entry.gres_indices.length : null;
+    } else {
+      if (!jobMatchesServer(job, node) && !jobIsUnassigned(job)) continue;
+      // Without per-node GRES details a job total is exact only on one host.
+      count = job.target === node && /^\d+$/.test(alloc_gpus) && Number.isSafeInteger(Number(alloc_gpus))
+        ? Number(alloc_gpus) : null;
+    }
+    if (count === 0) continue;
+    if (!qos) return null;
+    if (counts.get(qos) !== null) counts.set(qos, count === null ? null : (counts.get(qos) || 0) + count);
+  }
+  return counts;
+}
+function ruleCapacity(server) {
+  const managed = server?.gpus.filter(g => server.id !== 'server4' || !ndmiGpuIndices.includes(String(g.index)));
+  const known = managed?.length && fresh(server.receivedAt) && managed.every(g => canConfirmEmptySlot(server, g));
+  return known ? `${managed.filter(g => !g.allocated).length} / ${managed.length} unallocated` : '— unallocated';
+}
+function ndmiActivity(server) {
+  const cards = ndmiGpuIndices.map(index => server?.gpus.find(g => String(g.index) === index));
+  const known = fresh(server?.receivedAt) && cards.every(g => g && !g.error);
+  const count = known ? cards.filter(g => g.processes.length).length : '—';
+  return `<div class="gpu-rule-ndmi"><span>NDMI (GPU ${ndmiGpuIndices.join('–')})</span><span>${count} / ${cards.length} with processes</span></div>`;
+}
+const ruleServers = [['devbox', 'lg_s1_'], ['server2', 'lg_s2_'], ['ubuntu', 'lg_s3_'], ['server4', 'lg_s4_']];
+function currentRules() {
   const slurm = liveState.snapshot?.slurm, rules = slurm?.data?.gpu_rules;
   const collectedAt = typeof rules?.collected_at === 'string' ? Date.parse(rules.collected_at) : NaN;
   const current = liveState.mode === 'live' && fresh(slurm?.receivedAt) && rules?.status === 'ok'
     && serverNow() - collectedAt < FRESHNESS_MS && collectedAt <= serverNow() + 60000 && Array.isArray(rules.pools);
+  return current ? {slurm, rules, collectedAt} : null;
+}
+function poolUsage(node, pool, counts) {
+  const label = gpuJobPools.get(`${node}:${pool.qos}`)?.label || (pool.qos === 'lg_s3_shared' ? 'Shared' : pool.qos);
+  const used = counts && (counts.has(pool.qos) ? counts.get(pool.qos) : 0);
+  const limit = Number.isInteger(pool.gpus) && pool.gpus >= 0 && pool.gpus <= 10000 ? pool.gpus : null;
+  const left = used !== null && limit !== null ? Math.max(0, limit - used) : null;
+  return {label, used, limit, left};
+}
+function pendingPoolUsage(qos) {
+  if (hiddenRulePools.has(qos) || /_(open|cpu)$/.test(qos)) return '';
+  const pool = currentRules()?.rules.pools.find(p => p?.qos === qos);
+  const node = ruleServers.find(([,prefix]) => qos.startsWith(prefix))?.[0];
+  if (!node || !pool) return '';
+  const counts = ruleAllocations(node, jobs.filter(canHoldGpuAllocation));
+  const {label, used, limit, left} = poolUsage(node, pool, counts);
+  return left === null ? '' : `${displayNodeName(node)} · ${label} · ${used} / ${limit} allocated · ${left} quota left`;
+}
+function gpuRulesMarkup() {
   const heading = '<h2 id="dialog-title">GPU allocation rules</h2>';
-  if (!current) return `${heading}<p class="dialog-subtitle" role="status">Current GPU rules unavailable.</p>`;
-  const servers = [['devbox', 'lg_s1_'], ['server2', 'lg_s2_'], ['ubuntu', 'lg_s3_'], ['server4', 'lg_s4_']];
-  return `${heading}<p class="dialog-subtitle">Pool limits · Updated ${esc(clockText(collectedAt))}</p><div class="research-groups">${servers.map(([node, prefix]) => {
+  const snapshot = currentRules();
+  if (!snapshot) return `${heading}<p class="dialog-subtitle" role="status">Current GPU rules unavailable.</p>`;
+  const {slurm, rules, collectedAt} = snapshot;
+  const activeJobs = jobs.filter(canHoldGpuAllocation);
+  return `${heading}<p class="dialog-subtitle">Pool limits · ${esc(clockText(collectedAt))}<br>Slurm allocations · ${esc(clockText(slurm.receivedAt))}</p><div class="research-groups gpu-rules">${ruleServers.map(([node, prefix]) => {
+    const server = nodes.find(n => n.id === node), counts = ruleAllocations(node, activeJobs);
+    const name = esc(displayNodeName(node));
     const pools = rules.pools.filter(pool => typeof pool?.qos === 'string' && pool.qos.startsWith(prefix)
       && !/_(open|cpu)$/.test(pool.qos) && !hiddenRulePools.has(pool.qos));
     const rows = pools.map(pool => {
-      const label = gpuJobPools.get(`${node}:${pool.qos}`)?.label || (pool.qos === 'lg_s3_shared' ? 'Shared' : pool.qos);
-      const count = Number.isInteger(pool.gpus) && pool.gpus >= 0 && pool.gpus <= 10000
-        ? `${pool.gpus} GPU${pool.gpus === 1 ? '' : 's'}` : pool.gpus === null ? 'Not specified' : 'Not reported';
-      return `<div><dt>${esc(label)}</dt><dd>${esc(count)}</dd></div>`;
+      const {label, used, limit, left} = poolUsage(node, pool, counts);
+      return `<tr><th scope="row">${esc(label)}</th><td>${used ?? '—'}</td><td>${limit ?? (pool.gpus === null ? 'Not specified' : '—')}</td><td${left > 0 ? ' class="quota-open"' : ''}>${left ?? '—'}</td></tr>`;
     });
-    if (node === 'server4') rows.push(`<div><dt>NDMI (GPU ${ndmiGpuIndices.join('–')})</dt><dd>${ndmiGpuIndices.length} GPUs</dd></div>`);
-    return `<section class="research-group"><div class="research-group-heading"><h3>${esc(displayNodeName(node))}</h3></div>${rows.length ? `<dl class="gpu-rule-pools">${rows.join('')}</dl>` : '<p class="dialog-copy">No pool limit reported.</p>'}</section>`;
+    const table = rows.length ? `<table class="gpu-rule-table" aria-label="${name} GPU quotas">
+      <thead><tr><th scope="col">Pool</th><th scope="col">Allocated</th><th scope="col">Limit</th><th scope="col">Quota left</th></tr></thead>
+      <tbody>${rows.join('')}</tbody></table>` : '<p class="dialog-copy">No pool limit reported.</p>';
+    return `<section class="research-group"><div class="research-group-heading"><h3>${name}</h3>
+      <span class="gpu-rule-capacity">Slurm · ${ruleCapacity(server)}</span></div>
+      ${table}${node === 'server4' ? ndmiActivity(server) : ''}</section>`;
   }).join('')}</div>`;
 }
 function showRules() {openDialog(gpuRulesMarkup(), 'GPU RULES', 'gpu-rules');}
@@ -152,7 +218,10 @@ function renderLiveDialog() {
   const {view, detailId} = dialog.dataset;
   let html;
   if (view === 'gpu-rules') html = gpuRulesMarkup();
-  else if (view === 'job') html = jobDetailMarkup(detailId);
+  else if (view === 'job') {
+    renderPinControl(jobs.find(job => job.id === detailId));
+    html = jobDetailMarkup(detailId);
+  }
   else if (view === 'node') html = nodeDetailMarkup(detailId);
   else return;
   const content = $('#dialog-content');
@@ -272,12 +341,13 @@ function gpuBlockMarkup(n, g) {
   const offline = nodeStatus(n).connection === 'Off';
   const available = !offline && !n.stale && !g.error;
   const occupied = !offline && !n.stale && ((!n.isCloud && n.slurmFresh && g.allocated) || (!g.error && g.processes.length > 0));
+  const mine = myUser && !offline && n.slurmFresh && g.allocationRecords?.some(record => record.job?.raw?.user === myUser);
   const unallocated = available && !occupied && canConfirmEmptySlot(n, g);
   const util = available ? g.util : null;
   const memoryAvailable = available && validNumber(g.memoryUsed) !== null && validNumber(g.memory) !== null && g.memory > 0 && g.memoryUsed >= 0 && g.memoryUsed <= g.memory;
   const vramPercent = memoryAvailable ? g.memoryUsed / g.memory * 100 : null;
   const capacity = memoryAvailable ? `(${compactGiB(g.memoryUsed)} / ${compactGiB(g.memory)} GiB)` : '';
-  return `<div class="gpu-job-row gpu-block${offline ? ' is-offline' : ''}${occupied ? ' occupied' : ''}${unallocated ? ' unallocated' : ''}" data-gpu-index="${esc(g.index)}"${offline ? ' aria-disabled="true" title="Server Off · GPU unavailable"' : ''}><div class="gpu-job-items">${gpuJobsMarkup(n, g, true)}</div><div class="gpu-metrics">${gpuMetricMarkup('UTIL', util)}${gpuMetricMarkup('VRAM', vramPercent)}<span class="gpu-memory">${esc(capacity)}</span></div></div>`;
+  return `<div class="gpu-job-row gpu-block${offline ? ' is-offline' : ''}${occupied ? ' occupied' : ''}${unallocated ? ' unallocated' : ''}${mine ? ' my-gpu' : ''}" data-gpu-index="${esc(g.index)}"${offline ? ' aria-disabled="true" title="Server Off · GPU unavailable"' : ''}><div class="gpu-job-items">${gpuJobsMarkup(n, g, true)}</div><div class="gpu-metrics">${gpuMetricMarkup('UTIL', util)}${gpuMetricMarkup('VRAM', vramPercent)}<span class="gpu-memory">${esc(capacity)}</span></div></div>`;
 }
 function storageMarkup(n) {
   const raw = n.raw || {};
@@ -340,7 +410,7 @@ renderJobs = function() {
   $('#total-jobs').textContent = hasSlurm && !stale ? all.length : '—';
   $('#running-jobs').textContent = hasSlurm && !stale ? all.filter(j => j.state === 'RUNNING').length : '—';
   $('#pending-jobs').textContent = hasSlurm && !stale ? all.filter(j => j.state === 'PENDING').length : '—';
-  $('#job-rows').innerHTML = visible.length ? visible.map(j => `<tr data-motion-row="${esc(j.id)}"><td class="mono">${esc(j.id)}</td><td class="job-name-cell"><button class="job-name" data-job="${esc(j.id)}" title="${esc(j.name)}">${esc(j.name)}</button></td><td><span class="job-user">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">${esc(pendingPriority(j) || '—')}</td><td class="mono">${esc(j.gpus)}</td><td class="job-target-cell ${j.state === 'PENDING' ? 'pending-reason' : 'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${esc(j.id)}" aria-label="Job ${esc(j.id)} details">${icon('arrow')}</button></td></tr>`).join('') : `<tr><td colspan="7" class="empty-state">${liveState.mode === 'live' && !liveState.snapshot?.slurm ? liveState.error ? 'Slurm data is unavailable while the request is failing.' : 'Waiting for Slurm reports.' : jobs.length === 0 ? (stale ? 'No jobs in the last received report.' : 'No jobs in the latest report.') : 'No matching jobs. Try another search or filter.'}</td></tr>`;
+  $('#job-rows').innerHTML = visible.length ? visible.map(j => `<tr data-motion-row="${esc(j.id)}"><td class="mono">${esc(j.id)}</td><td class="job-name-cell"><button class="job-name" data-job="${esc(j.id)}" title="${esc(j.name)}">${pinnedJobs.size && pinnedJobs.has(jobKey(j)) ? '<span class="pinned-marker" role="img" aria-label="Pinned">★</span> ' : ''}${esc(j.name)}</button></td><td><span class="job-user">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">${esc(pendingPriority(j) || '—')}</td><td class="mono">${esc(j.gpus)}</td><td class="job-target-cell ${j.state === 'PENDING' ? 'pending-reason' : 'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${esc(j.id)}" aria-label="Job ${esc(j.id)} details">${icon('arrow')}</button></td></tr>`).join('') : `<tr><td colspan="7" class="empty-state">${liveState.mode === 'live' && !liveState.snapshot?.slurm ? liveState.error ? 'Slurm data is unavailable while the request is failing.' : 'Waiting for Slurm reports.' : jobs.length === 0 ? (stale ? 'No jobs in the last received report.' : 'No jobs in the latest report.') : 'No matching jobs. Try another search or filter.'}</td></tr>`;
   $('#result-count').textContent = hasSlurm ? `${rows.length} ${stale ? 'last reported jobs' : 'jobs'} · Showing ${visible.length ? ((liveState.page - 1) * JOBS_PER_PAGE + 1) + '–' + Math.min(liveState.page * JOBS_PER_PAGE, rows.length) : 0}` : liveState.error ? 'Slurm data unavailable' : 'Waiting for Slurm reports';
   $('#page-number').textContent = `${liveState.page} / ${pages}`;
   $('#prev-page').disabled = liveState.page === 1;
@@ -407,7 +477,7 @@ function jobDetailMarkup(id) {
     ? `${allocatedDevices.join(', ')} (${allocatedDevices.length} of ${allocatedCount} mapped)`
     : allocatedDevices.join(', ');
   const observed = freshNodes.flatMap(n => n.gpus.filter(g => !g.error && g.observedJobRecords.some(record => record.job?.id === j.id)).map(g => `${displayNodeName(n.id)} / GPU ${g.index}`));
-  return `<h2 id="dialog-title">${esc(j.name)}</h2><p class="dialog-subtitle">Job ${esc(j.id)} · ${esc(displayUserName(j.user))}${slurmFresh ? '' : ' · Slurm data stale'}</p><dl class="detail-grid">${detailItem('State', stateLabels[j.state] || j.state)}${detailItem('Partition', j.partition)}${detailItem('Requested GPUs', j.gpus)}${detailItem('Slurm allocated GPUs', j.state === 'PENDING' ? 'Not allocated yet' : j.raw.alloc_gpus || 'Not reported')}${detailItem('Requested time limit', requestedTimeLimit(j.raw))}${detailItem('Elapsed', j.state === 'PENDING' ? 'Not started' : j.elapsed)}${detailItem(j.state === 'PENDING' ? 'Pending reason' : 'Assigned nodes', j.state === 'PENDING' ? j.target : displayNodeList(j.target))}${priority ? detailItem('Slurm priority', priority) : ''}${j.state === 'PENDING' ? detailItem('Requested nodes', displayNodeList(requestedNodeList(j)) || 'Not specified') : ''}${detailItem('Requested CPUs', j.raw.req_cpus || 'Not reported')}${detailItem('Requested RAM', requestedRam(j.raw))}${detailItem('Allocated GPU devices', slurmFresh ? mappedDevices || (j.state === 'PENDING' ? 'Not allocated yet' : 'Device mapping unavailable') : 'Unavailable while Slurm data is stale')}${detailItem('GPUs with observed processes', slurmFresh ? observed.length ? `${observed.length} ${observed.length === 1 ? 'GPU' : 'GPUs'} · ${observed.join(', ')}` : 'No current process match' : 'Unavailable while Slurm data is stale')}${detailItem('Slurm report received at', clockText(liveState.snapshot?.slurm?.receivedAt))}</dl>`;
+  return `<h2 id="dialog-title">${esc(j.name)}</h2><p class="dialog-subtitle">Job ${esc(j.id)} · ${esc(displayUserName(j.user))}${slurmFresh ? '' : ' · Slurm data stale'}</p><dl class="detail-grid">${pendingReasonDetail(j)}${detailItem('State', stateLabels[j.state] || j.state)}${detailItem('Partition', j.partition)}${detailItem('Requested GPUs', j.gpus)}${detailItem('Slurm allocated GPUs', j.state === 'PENDING' ? 'Not allocated yet' : j.raw.alloc_gpus || 'Not reported')}${detailItem('Requested time limit', requestedTimeLimit(j.raw))}${detailItem('Elapsed', j.state === 'PENDING' ? 'Not started' : j.elapsed)}${j.state === 'PENDING' ? '' : detailItem('Assigned nodes', displayNodeList(j.target))}${priority ? detailItem('Slurm priority', priority) : ''}${j.state === 'PENDING' ? detailItem('Requested nodes', displayNodeList(requestedNodeList(j)) || 'Not specified') : ''}${detailItem('Requested CPUs', j.raw.req_cpus || 'Not reported')}${detailItem('Requested RAM', requestedRam(j.raw))}${detailItem('Allocated GPU devices', slurmFresh ? mappedDevices || (j.state === 'PENDING' ? 'Not allocated yet' : 'Device mapping unavailable') : 'Unavailable while Slurm data is stale')}${detailItem('GPUs with observed processes', slurmFresh ? observed.length ? `${observed.length} ${observed.length === 1 ? 'GPU' : 'GPUs'} · ${observed.join(', ')}` : 'No current process match' : 'Unavailable while Slurm data is stale')}${detailItem('Slurm report received at', clockText(liveState.snapshot?.slurm?.receivedAt))}</dl>`;
 }
 showDataInfo = function() {
   openDialog('<h2 id="dialog-title">Collector connection</h2><p class="dialog-subtitle">Live reports from your node and Slurm collectors.</p><div class="dialog-copy"><p>Node reports arrive at <code>POST /api/report/node</code> and Slurm reports at <code>POST /api/report/slurm</code>, authenticated with the collectors\' reporting token.</p><p>The dashboard updates every 30 seconds while this tab is visible. Background tabs pause updates and refresh on return. Reports older than 3 minutes are marked stale. Failed refreshes retain the last received reports with stale status. Missing metrics are shown as unavailable rather than zero. During a daily database limit, automatic retries are spaced up to 5 minutes apart; Refresh Now checks immediately, with at least 5 seconds between requests.</p><p>GPU owners come from Slurm device allocations and each node\'s verified device mapping. Cards show the allocated user and job even without GPU processes; utilization and VRAM remain measured values. When allocation information is unavailable, process matches are explicitly labeled as observed.</p><p>Standalone cloud nodes show GPU users and process counts independently of the lab Slurm queue.</p></div>', 'DATA SOURCE');

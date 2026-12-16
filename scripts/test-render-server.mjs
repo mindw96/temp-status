@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {gunzipSync, brotliDecompressSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {STATIC_ASSETS} from './static-assets.mjs';
 import {createRenderServer} from './render-server.mjs';
 
@@ -169,6 +170,28 @@ try {
   assert.deepEqual(brotliDecompressSync(differentEncoding.body), htmlBytes);
   const headNotModified = await raw(base, '/', {method: 'HEAD', headers: {'Accept-Encoding': 'br', 'If-None-Match': differentEncoding.headers.etag}});
   assert.equal(headNotModified.status, 304); assert.equal(headNotModified.body.length, 0);
+  // Both pages install the same app. Verify the actual HTTP bytes after Worker bundling.
+  for (const page of ['/', '/a100']) {
+    const markup = (await raw(base, page)).body.toString();
+    assert.match(markup, /rel="manifest" href="\/manifest\.webmanifest"/);
+    assert.match(markup, /rel="apple-touch-icon" sizes="180x180" href="\/apple-touch-icon\.png"/);
+  }
+  const manifestResponse = await raw(base, '/manifest.webmanifest');
+  assert.match(manifestResponse.headers['content-type'], /^application\/manifest\+json/);
+  const manifest = JSON.parse(manifestResponse.body);
+  assert.equal(manifest.display, 'standalone');
+  assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], ['/', '/', '/']);
+  for (const size of ['192x192', '512x512']) {
+    assert.ok(manifest.icons.some(i => i.sizes === size && (i.purpose ?? 'any') === 'any'));
+  }
+  assert.ok(manifest.icons.some(i => i.purpose === 'maskable'));
+  for (const {src, sizes} of [...manifest.icons, {src:'/apple-touch-icon.png', sizes:'180x180'}]) {
+    const icon = await raw(base, src);
+    assert.equal(icon.headers['content-type'], 'image/png');
+    assert.deepEqual(icon.body, await readFile('public' + src));
+    assert.equal(icon.body.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(`${icon.body.readUInt32BE(16)}x${icon.body.readUInt32BE(20)}`, sizes);
+  }
   for (const path of STATIC_ASSETS) {
     if (path === '/index.html') continue; // Already verified through '/' above.
     const asset = await raw(base, path, {headers: {'Accept-Encoding': 'br'}});

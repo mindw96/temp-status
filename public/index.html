@@ -4,6 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="NLP Status">
   <meta name="design-version" content="v261011">
   <meta name="description" content="Monitor lab GPU resources, node health, and Slurm jobs in one place.">
   <script src="theme.js"></script>
@@ -27,7 +32,17 @@
       <div class="classic-only section-label"><h2>Slurm Cluster</h2></div>
       <section id="jobs" class="panel jobs-panel" aria-labelledby="jobs-title">
         <div class="jobs-header">
-          <div class="title-row"><h2 id="jobs-title">Slurm jobs</h2><span class="count-chip pill" id="job-count">—</span></div>
+          <div class="title-row">
+            <h2 id="jobs-title">Slurm jobs</h2><span class="count-chip pill" id="job-count">—</span>
+            <div class="my-jobs-controls">
+              <button type="button" id="my-jobs" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></svg>My Jobs
+              </button>
+              <button type="button" id="my-jobs-settings" aria-label="Change My Jobs account" aria-haspopup="dialog" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+            </div>
+          </div>
           <div class="jobs-tools">
             <div class="jobs-filters" role="group" aria-label="Filter Slurm jobs">
               <label class="job-filter" for="job-user-filter"><span class="sr-only">User</span><select id="job-user-filter"><option value="">All users</option></select></label>
@@ -45,7 +60,14 @@
         <div class="table-footer"><span id="result-count" role="status" aria-live="polite"></span><div class="pagination"><button id="prev-page" aria-label="Previous page of jobs">←</button><span id="page-number"></span><button id="next-page" aria-label="Next page of jobs">→</button></div></div>
       </section>
     </main>
-  <dialog class="t-modal" id="detail-dialog" aria-labelledby="dialog-title"><div class="dialog-head"><span class="eyebrow" id="dialog-eyebrow">DETAILS</span><button class="icon-button" id="close-dialog" data-dialog-close aria-label="Close details"><span data-icon="close"></span></button></div><div id="dialog-content"></div></dialog>
+  <dialog class="t-modal" id="detail-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head">
+      <span class="eyebrow" id="dialog-eyebrow">DETAILS</span>
+      <button type="button" id="pin-job" aria-pressed="false" hidden>Pin job</button>
+      <button class="icon-button" id="close-dialog" data-dialog-close aria-label="Close details"><span data-icon="close"></span></button>
+    </div>
+    <div id="dialog-content"></div>
+  </dialog>
   <button type="button" id="sbatch-rankings-launcher" class="sbatch-rankings-launcher" aria-expanded="false" aria-controls="sbatch-rankings-panel" aria-haspopup="dialog">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21V10h8v11M3 21V15h5m8 6h5V6h-5M2 21h20"/><path d="m7 5 2 2 5-5"/></svg>
     <span>Ranking</span>
@@ -73,6 +95,7 @@
       <span id="sbatch-rankings-updated" class="sbatch-rankings-updated">Waiting for data</span>
     </footer>
   </section>
+  <script src="/install.js"></script>
   <script src="motion.js"></script>
   <script src="app.js"></script>
   <script src="gpu-jobs.js"></script>

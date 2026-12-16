@@ -4,6 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="NLP Status">
   <meta name="design-version" content="v261011">
   <meta name="description" content="GPU activity and running Kubernetes jobs for the NLP Lab A100 workspace.">
   <script src="/theme.js"></script>
@@ -50,6 +55,7 @@
     <div id="a100-dialog-content"></div>
   </dialog>
   <noscript><p class="a100-noscript">JavaScript is required to display live A100 reports.</p></noscript>
+  <script src="/install.js"></script>
   <script src="/motion.js"></script>
   <script src="/a100.js" defer></script>
 </body>

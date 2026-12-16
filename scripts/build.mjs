@@ -2,12 +2,16 @@ import {readFile,mkdir,writeFile,cp} from 'node:fs/promises';
 import {extname} from 'node:path';
 import {STATIC_ASSETS} from './static-assets.mjs';
 
-const types = {'.html':'text/html', '.css':'text/css', '.js':'application/javascript'};
+const types = {'.html':'text/html', '.css':'text/css', '.js':'application/javascript',
+  '.webmanifest':'application/manifest+json', '.png':'image/png'};
 const assets = {};
 for (const path of STATIC_ASSETS) {
   const mime = types[extname(path)];
   if (!mime) throw new Error('Unknown asset type for ' + path);
-  assets[path] = {body:await readFile('public' + path, 'utf8'), type:mime + '; charset=utf-8'};
+  // The Worker embeds its asset table as JSON. Keep PNG bytes intact through serialization.
+  const png = mime === 'image/png';
+  assets[path] = {body:await readFile('public' + path, png ? 'base64' : 'utf8'),
+    type:png ? mime : mime + '; charset=utf-8'};
 }
 await mkdir('dist/server',{recursive:true});
 await writeFile('dist/server/index.js',`const ASSETS=${JSON.stringify(assets)};\n`+await readFile('src/worker.js','utf8'));

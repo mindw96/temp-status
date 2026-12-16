@@ -81,14 +81,19 @@ const freshRules = () => evaluate(`liveState.error = null;
 freshRules();
 element('#show-rules').dispatch('click');
 assert.match(element('#dialog-content').innerHTML, /GPU allocation rules/);
-assert.match(element('#dialog-content').innerHTML, /<dt>Merging<\/dt><dd>6 GPUs/);
-assert.match(element('#dialog-content').innerHTML, /<h3>Server1<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>0 GPUs/);
+const ruleSection = node => element('#dialog-content').innerHTML.split('<h3>' + node + '</h3>')[1].split('</section>')[0];
+const ruleRow = (node, pool) => {
+  const row = ruleSection(node).split('<th scope="row">' + pool + '</th>')[1].split('</tr>')[0];
+  return [...row.matchAll(/<td[^>]*>([^<]+)<\/td>/g)].map(match => match[1]);
+};
+assert.deepEqual(ruleRow('Server1','Merging'), ['0','6','6']);
+assert.deepEqual(ruleRow('Server1','R&amp;R'), ['0','0','0']);
 const hiddenRuleNames = /Leesh|Mei|LeeKI|Zuchi|lg_s1_leesh|lg_s2_chunmei|lg_s4_leeki|lg_s4_zuchi/;
-assert.match(element('#dialog-content').innerHTML, /<h3>Server4<\/h3>[\s\S]*?<dt>R&amp;R<\/dt><dd>4 GPUs/);
+assert.deepEqual(ruleRow('Server4','R&amp;R'), ['0','4','4']);
 assert.doesNotMatch(element('#dialog-content').innerHTML, hiddenRuleNames);
-assert.match(element('#dialog-content').innerHTML, /<dt>Editing<\/dt><dd>3 GPUs/);
-assert.match(element('#dialog-content').innerHTML, /<dt>NDMI \(GPU 0–1\)<\/dt><dd>2 GPUs/);
-assert.match(element('#dialog-content').innerHTML, /<dt>Shared<\/dt><dd>4 GPUs/);
+assert.deepEqual(ruleRow('Server2','Editing'), ['0','3','3']);
+assert.match(ruleSection('Server4'), /NDMI \(GPU 0–1\).*— \/ 2 with processes/);
+assert.deepEqual(ruleRow('Server3','Shared'), ['0','4','4']);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /lg_s1_open|lg_s1_cpu/);
 for (const [reason, code] of [
   ['missing rules', 'delete liveState.snapshot.slurm.data.gpu_rules'],
@@ -100,7 +105,7 @@ for (const [reason, code] of [
 ]) {
   freshRules(); evaluate(code);
   assert.match(evaluate('gpuRulesMarkup()'), /Current GPU rules unavailable/, reason);
-  assert.doesNotMatch(evaluate('gpuRulesMarkup()'), /<dd>/, 'Unavailable rules must not look like zero capacity');
+  assert.doesNotMatch(evaluate('gpuRulesMarkup()'), /<td/, 'Unavailable rules must not look like zero capacity');
 }
 freshRules();
 evaluate("liveState.snapshot.slurm.data.gpu_rules.pools.find(pool => pool.qos === 'lg_s4_zuchi').gpus = 2");
@@ -113,9 +118,49 @@ assert.match(evaluate('gpuRulesMarkup()'), /Not specified/);
 freshRules();
 evaluate(`$('#detail-dialog').open = true; $('#detail-dialog').scrollTop = 123;
   liveState.snapshot.slurm.data.gpu_rules.pools[0].gpus = 5; render();`);
-assert.match(element('#dialog-content').innerHTML, /<dt>Merging<\/dt><dd>5 GPUs/);
+assert.deepEqual(ruleRow('Server1','Merging'), ['0','5','5']);
 assert.doesNotMatch(element('#dialog-content').innerHTML, hiddenRuleNames);
 assert.equal(element('#detail-dialog').scrollTop, 123, 'Refreshing an open Rule view preserves dialog scroll');
+
+// A live Rule view counts allocations, independent of the table filters, group
+// membership or visible GPU processes. Shared devices have no NDMI quota.
+report([
+  job(1, 'mindw', 'devbox', 'R', {qos:'lg_s1_merging', req_gpus:'8', alloc_gpus:'2'}),
+  job(2, 'mindw', 'devbox', 'PD', {qos:'lg_s1_merging', req_gpus:'2'}),
+  job(3, 'mindw', 'devbox', 'CD', {qos:'lg_s1_merging', alloc_gpus:'3'}),
+  job(4, 'alice', 'server[2,4]', 'R', {qos:'lg_s2_editing', alloc_gpus:'3', gpu_allocations:[
+    {node:'server2',gres_indices:[0,1]}, {node:'server4',gres_indices:[1]}
+  ]}),
+  job(5, 'bob', 'server4', 'R', {qos:'lg_s4_rag', gpu_allocations:[{node:'server4',gres_indices:[0]}]})
+]);
+freshRules();
+evaluate(`liveState.snapshot.nodes[3].data.gpus = [0,1,2,3].map(id => ({
+  id, slurm_gres_index:id < 2 ? null : id - 2, processes:id === 0 ? [{pid:1},{pid:2}] : []
+})); normalizeSnapshot(liveState.snapshot); state.search='unmatched'; render(); state.search='';`);
+assert.deepEqual(ruleRow('Server1','Merging'), ['2','6','4']);
+assert.match(evaluate('pendingPoolUsage("lg_s1_merging")'), /Server1 · Merging · 2 \/ 6 allocated · 4 quota left/);
+assert.equal(evaluate('pendingPoolUsage("lg_s1_leesh")'), '');
+assert.equal(evaluate('pendingPoolUsage("lg_s4_zuchi")'), '');
+assert.deepEqual(ruleRow('Server2','Editing'), ['2','3','1']);
+assert.deepEqual(ruleRow('Server4','R&amp;R'), ['1','4','3']);
+assert.match(ruleSection('Server4'), /0 \/ 2 unallocated/);
+assert.match(ruleSection('Server4'), /NDMI \(GPU 0–1\).*1 \/ 2 with processes/);
+evaluate(`liveState.snapshot.nodes[3].receivedAt -= FRESHNESS_MS;
+  liveState.snapshot.slurm.data.gpu_rules.pools.find(p=>p.qos==='lg_s2_editing').gpus=1;
+  normalizeSnapshot(liveState.snapshot); render();`);
+assert.match(ruleSection('Server4'), /NDMI \(GPU 0–1\).*— \/ 2 with processes/);
+assert.deepEqual(ruleRow('Server2','Editing'), ['2','1','0'], 'A reduced cap cannot leave negative quota');
+report([
+  job(6, 'alice', 'devbox', 'R', {alloc_gpus:'2'}),
+  job(7, 'bob', 'server[2,4]', 'R', {qos:'lg_s2_agent', alloc_gpus:'3'}),
+  job(8, 'bob', 'server4', 'CG', {qos:'lg_s4_rag', req_gpus:'1'})
+]);
+freshRules();
+evaluate('render()');
+assert.deepEqual(ruleRow('Server1','Merging'), ['—','6','—'], 'Missing QoS makes the affected node ambiguous');
+assert.deepEqual(ruleRow('Server2','A&amp;D'), ['—','3','—'], 'Never charge a multi-node total to one server');
+assert.deepEqual(ruleRow('Server4','R&amp;R'), ['—','4','—'], 'A request is not an allocation');
+assert.deepEqual(ruleRow('Server2','Editing'), ['0','3','3']);
 evaluate('showGroups(); render();');
 assert.match(element('#dialog-content').innerHTML, /Research groups/);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /GPU allocation rules/);
@@ -170,6 +215,47 @@ assert.throws(() => apply({user: 123}), /Unsupported filter/);
 element('#reset-job-filters').dispatch('click');
 assert.equal(nodeRenders, 0, 'Filtering and resetting jobs must not rebuild GPU cards');
 delete context.window.dashboardMotion.captureMeters;
+
+// The reason is a compact entry point to the same job dialog used by the name
+// and arrow. Keep Slurm's original detail and explain the reported blocker.
+for (const [raw, label, explanation] of [
+  ['(QOSGrpGRES)', 'Pool resource limit', 'all jobs using this QoS'],
+  ['QOSMaxGRESPerUser', 'User GPU limit', 'this user'],
+  ['(JobArrayTaskLimit)', 'Array task limit', 'simultaneously'],
+  ['(job requeued in held state)', 'Held after requeue', 'released'],
+  ['(DependencyNeverSatisfied)', 'Dependency cannot be satisfied', 'cannot meet'],
+  ['(Dependency)', 'Waiting for dependency', 'another job'],
+  ['(JobHeldUser)', 'Held by user', 'account coordinator'],
+  ['(Resources)', 'Insufficient resources', 'at the same time'],
+  ['(Priority)', 'Waiting for priority', 'higher priority'],
+  ['(Nodes required for job are DOWN, DRAINED or reserved for jobs in higher priority partitions)', 'Requested node unavailable', 'required node'],
+  ['(ReqNodeNotAvail, UnavailableNodes:server2)', 'Requested node unavailable', 'required node']
+]) {
+  report([job(109, 'alice', raw, 'PD', {qos:'lg_s1_rag'})]);
+  const row = element('#job-rows').innerHTML;
+  assert.ok(row.includes('class="job-reason" data-job="109"'), raw);
+  assert.ok(row.includes('>' + label + '</button>') && row.includes(explanation), raw);
+  evaluate('showJob("109")');
+  const details = element('#dialog-content').innerHTML;
+  assert.ok(details.includes(raw) && details.includes(explanation), raw);
+  if (raw.includes('QOS')) assert.ok(details.includes('lg_s1_rag'));
+}
+report([job(109, 'alice', '', 'PD', {reason:'job_requeued_in_held_state'})]);
+assert.match(element('#job-rows').innerHTML, />Held after requeue<\/button>/);
+assert.match(evaluate('jobDetailMarkup("109")'), /job_requeued_in_held_state/);
+report([job(109, 'alice', '(QOSGrpGRES)', 'PD', {qos:'lg_s1_merging'}),
+  job(110, 'bob', 'devbox', 'R', {qos:'lg_s1_merging',alloc_gpus:'6'})]);
+freshRules();
+assert.match(evaluate('jobDetailMarkup("109")'), /6 \/ 6 allocated · 0 quota left/);
+evaluate('liveState.snapshot.slurm.receivedAt -= FRESHNESS_MS');
+assert.doesNotMatch(evaluate('jobDetailMarkup("109")'), /quota left/);
+report([job(109, 'alice', '(<unknown "code">)', 'PD'), job(110, 'bob', 'constructor', 'PD')]);
+assert.match(element('#job-rows').innerHTML, /&lt;unknown &quot;code&quot;&gt;/);
+assert.doesNotMatch(element('#job-rows').innerHTML, /<unknown|native code/);
+assert.match(evaluate('jobDetailMarkup("109")'), /&lt;unknown &quot;code&quot;&gt;/);
+report([job(109, 'alice', 'server2')]);
+assert.doesNotMatch(element('#job-rows').innerHTML, /job-reason/);
+assert.doesNotMatch(evaluate('jobDetailMarkup("109")'), /Pending reason/);
 
 // Pending jobs are associated only with explicitly requested nodes. A reason,
 // apparent target, batch host, or shared partition is not a server assignment.
@@ -910,6 +996,57 @@ for (const [server, qoses, labels, title] of [
 renderPoolNode('', 'ubuntu', ['lg_s1_rag', 'lg_s2_agent', 'lg_s2_chunmei', 'lg_s4_shared']);
 assert.deepEqual(poolLabels(element('#node-grid').innerHTML), [], 'Unconfigured servers do not inherit other pool labels');
 evaluate('liveState.error = null');
+
+// Identity is a local shortcut. It must never imply ownership from a process
+// name or from membership of a group, or transfer a pin to another user's ID.
+const prefs = new Map();
+context.window.localStorage = {setItem:(k,v)=>prefs.set(k,v), removeItem:k=>prefs.delete(k)};
+context.window.dashboardMotion.closeDialog = dialog => {dialog.open = false;};
+element('#my-account').focus = () => {};
+element('#reset-job-filters').dispatch('click');
+const personal = [
+  job(200, 'alice', 'devbox', 'R', {alloc_gpus:'1',gpu_allocations:[{node:'devbox',gres_indices:[0]}]}),
+  job(201, 'bob', 'devbox', 'R', {alloc_gpus:'1',gpu_allocations:[{node:'devbox',gres_indices:[1]}]}),
+  job(202, 'alice', '(Priority)', 'PD')
+];
+report(personal);
+evaluate(`liveState.snapshot.nodes[0].data.gpus = [0,1].map(id => ({id, slurm_gres_index:id,
+  processes:id===1 ? [{username:'alice'}] : []})); normalizeSnapshot(liveState.snapshot); render();`);
+element('#my-jobs').dispatch('click');
+assert.match(element('#dialog-content').innerHTML,/민동욱\(mindw\)/);
+assert.match(element('#dialog-content').innerHTML,/value="alice"/);
+element('#my-account').value = 'alice';
+element('#my-jobs-form').onsubmit({preventDefault(){}});
+assert.equal(element('#my-jobs').getAttribute('aria-pressed'), 'true');
+assert.deepEqual(ids().sort(), ['200', '202']);
+assert.equal((element('#node-grid').innerHTML.match(/ my-gpu/g)||[]).length, 1);
+const savedJobPrefs = () => JSON.parse(prefs.get('gpu-dashboard-my-jobs'));
+assert.equal(savedJobPrefs().owner, 'alice');
+tabs[1].dispatch('click');
+element('#job-server-filter').dispatch('change','devbox');
+assert.equal(savedJobPrefs().server, 'devbox');
+assert.equal(savedJobPrefs().tab, 'RUNNING');
+assert.deepEqual(ids(), ['200']);
+element('#reset-job-filters').dispatch('click');
+assert.equal(element('#my-jobs').getAttribute('aria-pressed'), 'false');
+element('#my-jobs').dispatch('click');
+assert.equal(element('#job-user-filter').value, 'alice');
+evaluate('jobSort.key="id"; jobSort.direction="asc"; showJob("202")');
+element('#pin-job').dispatch('click');
+assert.deepEqual(ids(), ['202','200']);
+assert.equal(savedJobPrefs().pins.length, 1);
+assert.doesNotMatch(JSON.stringify(savedJobPrefs()), /Long training/);
+evaluate('liveState.snapshot.slurm.receivedAt -= FRESHNESS_MS; normalizeSnapshot(liveState.snapshot); render()');
+assert.doesNotMatch(element('#node-grid').innerHTML, / my-gpu/);
+assert.equal(savedJobPrefs().pins.length, 1);
+report([job(202,'bob','devbox')]);
+assert.equal(savedJobPrefs().pins.length, 0);
+assert.deepEqual(ids(), []);
+element('#my-jobs-settings').dispatch('click');
+element('#forget-account').onclick();
+assert.equal(prefs.size, 0);
+assert.equal(element('#my-jobs-settings').hidden, true);
+assert.equal(requests, 0);
 
 // The demo renderer has the same seven-column, ten-row pagination contract.
 evaluate('liveState.mode = "demo"; nodes = demoData.nodes; jobs = demoData.jobs; partitionMeta = demoData.partitions; renderJobs();');

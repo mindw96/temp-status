@@ -185,6 +185,13 @@ section[id]{scroll-margin-top:24px}
 .gpu-process-name{min-width:0;font-size:12px;color:var(--text-secondary);overflow-wrap:anywhere}
 .gpu-process-count{flex-shrink:0;white-space:nowrap;font-size:11px;color:var(--text-tertiary)}
 
+.job-reason{display:block;max-width:100%;font:inherit;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-decoration:underline dotted;text-underline-offset:2px}
+.job-reason:hover,.job-reason:focus-visible{text-decoration-style:solid}
+.pending-reason-detail{grid-column:1/-1;line-height:1.5;overflow-wrap:anywhere}
+.pending-pool-usage{display:block;margin-top:6px;color:var(--action-ink,var(--link));font-size:13px;font-weight:500}
+/* With a full-width reason first, an even final cell occupies the last row alone. */
+#dialog-content .pending-reason-detail~div:last-child{grid-column:auto}
+#dialog-content .pending-reason-detail~div:last-child:nth-child(even){grid-column:1/-1}
 /* Keep the filters and search compact. */
 /* Let the pager scroll above the fixed 44px Ranking button. */
 .jobs-panel{overflow:hidden;min-width:0;margin-bottom:calc(48px + max(20px, env(safe-area-inset-bottom)))}
@@ -278,9 +285,6 @@ dialog::backdrop{background:rgba(12,16,30,.45);backdrop-filter:blur(5px);-webkit
 .research-group-heading h3{font-size:14px;font-weight:500;line-height:1.5}
 .research-group-members{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;list-style:none;padding:0;margin:0;font-size:13px;line-height:1.6;color:var(--text-secondary)}
 .research-group-members li{min-width:0}
-.gpu-rule-pools{display:grid;gap:6px;margin:0;font-size:13px;color:var(--text-secondary)}
-.gpu-rule-pools>div{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
-.gpu-rule-pools dd{margin:0;color:var(--text-primary);font-variant-numeric:tabular-nums;white-space:nowrap}
 .detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:1px;margin:20px 0;border:1px solid var(--divider);border-radius:12px;background:var(--divider);overflow:hidden}
 .detail-grid>div{padding:14px;background:var(--dialog-bg);min-width:0}
 .detail-grid dt{font-size:11px;color:var(--text-tertiary)}
@@ -325,6 +329,12 @@ dialog::backdrop{background:rgba(12,16,30,.45);backdrop-filter:blur(5px);-webkit
   .storage-row{font-size:10px;gap:5px}
 }
 @media(max-width:1152px){.jobs-scroll-hint{display:block}}
+@media(min-width:1051px) and (max-width:1280px){
+  .jobs-tools{flex:1;min-width:0}
+  .jobs-tools .search{flex:1;width:auto}
+  .job-filter{width:130px}
+  .job-filter[for='job-server-filter']{width:148px}
+}
 @media(max-width:1050px){.jobs-tools{width:100%}.jobs-tools .search{flex:1;width:auto}}
 @media(max-width:740px){
   .jobs-panel{margin-bottom:84px}
@@ -382,4 +392,69 @@ dialog::backdrop{background:rgba(12,16,30,.45);backdrop-filter:blur(5px);-webkit
   html{scroll-behavior:auto}
   *,*::before,*::after{transition:none!important;animation:none!important}
   .panel:not(.no-hover):hover,.ds-theme-toggle:hover{transform:none}
+}
+
+/* Live Slurm pool quotas and independent NDMI activity in the Rule dialog. */
+.gpu-rules{font-variant-numeric:tabular-nums}
+.gpu-rules .research-group-heading,.gpu-rule-ndmi{display:flex;justify-content:space-between;align-items:baseline;gap:6px;flex-wrap:wrap}
+.gpu-rule-capacity,.gpu-rule-ndmi{font-size:12px;color:var(--text-secondary)}
+.gpu-rule-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px}
+.gpu-rule-table th,.gpu-rule-table td{text-align:right;padding:3px 0;font-weight:400}
+.gpu-rule-table th:first-child{text-align:left;width:34%}
+.gpu-rule-table thead th{color:var(--text-secondary);font-size:12px;border-bottom:1px solid var(--divider);padding:0 0 4px}
+.gpu-rule-table .quota-open{color:var(--action-ink,var(--link));font-weight:600}
+.gpu-rule-ndmi{border-top:1px solid var(--divider);margin-top:5px;padding-top:7px}
+@media(max-width:480px){
+  .gpu-rule-table{font-size:12px}
+  .gpu-rule-table th:first-child{width:28%}
+  .gpu-rule-table th:nth-child(3){width:18%}
+  .gpu-rule-table thead th,.gpu-rule-capacity,.gpu-rule-ndmi{font-size:11px}
+}
+
+/* Personal shortcuts use the palette of the selected dashboard. */
+.my-jobs-controls,#pin-job{
+  border:1px solid var(--action-edge,var(--control-border));border-radius:10px;
+  color:var(--action-ink,var(--link));background:var(--action-glass,var(--control-bg));
+  font-size:12px;font-weight:500;white-space:nowrap
+}
+.my-jobs-controls{display:inline-flex;align-items:center;overflow:hidden}
+.my-jobs-controls button{display:inline-flex;align-items:center;justify-content:center;min-height:32px;gap:5px;padding:5px 10px}
+.my-jobs-controls button:focus-visible{outline-offset:-3px;border-radius:8px}
+#my-jobs-settings{padding-inline:7px;border-left:1px solid var(--action-edge,var(--control-border))}
+#my-jobs-settings[hidden],#install-app[hidden]{display:none}
+.my-jobs-controls svg,#install-app svg,#install-dialog svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7}
+.my-jobs-controls button:hover,#pin-job:hover{background:var(--accent-wash,var(--soft-blue))}
+#my-jobs[aria-pressed="true"],#pin-job[aria-pressed="true"],#save-account{background:var(--selected,#0964ce);color:#fff}
+#pin-job{margin-left:auto;padding:6px 11px}
+.pinned-marker{color:var(--action-ink,var(--link));margin-right:3px}
+#node-grid .gpu-job-row.my-gpu{box-shadow:inset 3px 0 var(--action-icon,var(--accent-blue)),0 1px 6px var(--glass-shadow)}
+#detail-dialog[data-view="my-jobs"],#install-dialog{width:min(420px,calc(100% - 32px))}
+#my-jobs-form label{font-size:13px;font-weight:500}
+#my-account{display:block;width:100%;border:1px solid var(--action-edge,var(--control-border));background:var(--overlay-card,var(--control-bg));color:var(--text-primary);font-size:16px;border-radius:10px;min-height:44px;margin:6px 0 20px;padding:7px 12px}
+#my-account option{background:var(--page-bg)}
+.my-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.my-actions button{font-size:13px;font-weight:500;min-height:40px}
+#forget-account{color:var(--danger-text)}
+#save-account{border-radius:10px;padding:8px 15px;margin-left:auto}
+@media(max-width:740px){
+  .jobs-header>.title-row{width:100%;gap:6px}
+  .my-jobs-controls{margin-left:auto}
+  .my-jobs-controls button{min-height:36px}
+}
+@media(max-width:359px){
+  #my-jobs{padding-inline:7px}
+  #my-jobs svg{display:none}
+  #save-account{padding-inline:10px}
+}
+
+/* Installed windows and desktop browsers retain the existing header. */
+.install-line{display:contents}
+#install-app{display:none}
+#install-dialog h2{font-size:22px;letter-spacing:-.02em}
+#install-dialog h3{font-size:14px;font-weight:600;margin:20px 0 5px;color:var(--action-ink,var(--link))}
+#install-dialog p{font-size:14px;color:var(--text-secondary);line-height:1.65;margin:0}
+@media(max-width:900px),(pointer:coarse){
+  .heading-controls .install-line{display:flex;align-items:center;gap:8px;justify-content:space-between;grid-column:1/-1;flex-basis:100%;min-width:0}
+  .heading-controls .install-line .snapshot{flex-basis:auto;margin:0}
+  #install-app{display:inline-flex;align-items:center;justify-content:center;gap:5px;color:var(--action-ink,var(--link));font-weight:500;font-size:12px;min-height:34px;white-space:nowrap}
 }

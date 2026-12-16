@@ -51,7 +51,35 @@ const nodeSpecs=[['gpu-01','accelerated',8,8,'ALLOCATED',[96,94,93,92,91,93,89,8
 let nodes=nodeSpecs.map(([id,partition,total,allocated,state,utils,temp,cpu,cpuAllocated])=>({id,partition,total,allocated,state,cpu,cpuAllocated,reason:state==='DRAINED'?'GPU driver maintenance':null,gpus:utils.map((util,index)=>({index,util,allocated:index<allocated,memory:partition==='interactive'?24:80,memoryUsed:util===null?null:index<allocated?Math.round((partition==='interactive'?24:80)*(.65+(index%3)*.08)):0,temp:temp===null?null:temp-index%3}))}));
 const jobSpecs=[['48217','llama3-70b-sft','minji','RUNNING','accelerated',8,'03:42:18','gpu-01',[0,1,2,3,4,5,6,7]],['48231','multimodal-pretrain','jiwon','RUNNING','accelerated',4,'01:28:05','gpu-02',[0,1,2,3]],['48236','retrieval-ablation','hyunwoo','RUNNING','accelerated',2,'00:46:12','gpu-02',[4,5]],['48222','diffusion-train','seoyeon','RUNNING','compute',4,'02:53:40','gpu-03',[0,1,2,3]],['48240','embedding-train','yujin','RUNNING','compute',1,'00:31:09','gpu-04',[0]],['48241','reranker-eval','junho','RUNNING','compute',1,'00:24:16','gpu-04',[1]],['48245','data-validation','doyun','RUNNING','interactive',1,'00:12:24','gpu-05',[0]],['48246','tokenizer-benchmark','harin','RUNNING','interactive',1,'00:10:03','gpu-05',[1]],['48248','llama-full-ft','doyun','PENDING','accelerated',8,'00:38:12','Resources',[]],['48250','reward-model','harin','PENDING','accelerated',2,'00:22:45','Priority',[]],['48253','eval-after-sft','minji','PENDING','interactive',1,'00:14:06','Dependency',[]],['48254','diffusion-sweep','seoyeon','PENDING','compute',4,'00:08:32','QOSMaxGRESPerUser',[]]];
 let jobs=jobSpecs.map(([id,name,user,state,partition,gpus,elapsed,target,indices])=>({id,name,user,state,partition,gpus,elapsed,target,indices}));
-const reasons={Resources:'Insufficient resources',Priority:'Waiting for priority',Dependency:'Waiting for dependency',QOSMaxGRESPerUser:'User GPU limit'};
+// Slurm reports one scheduling reason, not a start estimate.
+// https://slurm.schedmd.com/job_reason_codes.html
+const reasons = {
+  Resources: ['Insufficient resources', 'Slurm could not allocate all requested resources at the same time. Check the CPU, RAM and GPU requests together.'],
+  Priority: ['Waiting for priority', 'Other jobs have higher priority in this partition or reservation.'],
+  Dependency: ['Waiting for dependency', 'A condition on another job has not been met. Check the prerequisite job and its required outcome.'],
+  DependencyNeverSatisfied: ['Dependency cannot be satisfied', 'A prerequisite job cannot meet the dependency condition. Check its exit status and the dependency you requested.'],
+  JobArrayTaskLimit: ['Array task limit', 'This array is already running as many tasks simultaneously as its limit allows.'],
+  JobHeldUser: ['Held by user', 'The job is on hold. The owner or account coordinator can check why it was held before releasing it.'],
+  JobHeldAdmin: ['Held by administrator', 'An administrator has placed this job on hold. Ask the cluster administrator about the hold.'],
+  'job requeued in held state': ['Held after requeue', 'Slurm returned the job to the queue on hold. It must be released before it can run again.'],
+  BeginTime: ['Waiting for scheduled start', 'The earliest start time specified for this job has not arrived.'],
+  ReqNodeNotAvail: ['Requested node unavailable', 'A required node is busy, reserved or out of service. Check its Slurm state and the requested node list.'],
+  Reservation: ['Waiting for reservation', 'The reservation requested by this job is not yet available.'],
+  BadConstraints: ['Unmet constraints', 'The requested node features or resource combination cannot be satisfied. Review the job constraints.'],
+  PartitionDown: ['Partition down', 'The partition is down and cannot start jobs.'],
+  PartitionInactive: ['Partition inactive', 'The selected partition is inactive and cannot start jobs.'],
+  PartitionTimeLimit: ['Partition time limit', 'The requested runtime exceeds the time limit for this partition.'],
+  PartitionNodeLimit: ['Partition node limit', 'The partition cannot supply the requested node count. Check its limits and node states.'],
+  QOSGrpGRES: ['Pool resource limit', 'The request would exceed the shared resource limit for all jobs using this QoS. Check the GPU pool in Rule.'],
+  QOSMaxGRESPerUser: ['User GPU limit', 'The request would put this user over the per-user resource limit for this QoS. Check other allocations under the same QoS.'],
+  QOSMaxGRESPerJob: ['Job resource limit', 'This request exceeds the resource limit for one job under this QoS.'],
+  QOSGrpCpuLimit: ['Pool CPU limit', 'The request would exceed the CPU limit shared by jobs using this QoS.'],
+  QOSGrpMemLimit: ['Pool RAM limit', 'The request would exceed the memory limit shared by jobs using this QoS.'],
+  QOSMaxJobsPerUserLimit: ['User job limit', 'This user is already running the maximum number of jobs allowed by this QoS.'],
+  QOSNotAllowed: ['QoS not allowed', 'The requested QoS is not permitted for this account or partition.'],
+  InvalidQOS: ['Invalid QoS', 'Slurm does not recognize the requested QoS. Check the submission settings.'],
+  None: ['Awaiting evaluation', 'Slurm has not yet evaluated this job in the current scheduling cycle.']
+};
 const state={jobState:'all',search:'',user:'',server:'',group:''};
 const jobSort = {key: null, direction: 'desc'};
 const jobSortLabels = Object.freeze({id: 'Job ID', name: 'Job Name', user: 'User', priority: 'Priority'});
@@ -60,6 +88,82 @@ const jobTextOrder = new Intl.Collator('ko', {numeric: true, sensitivity: 'base'
 const $=selector=>document.querySelector(selector);
 const currentNodes=()=>nodes;
 const currentJobs=()=>jobs;
+// Personal preferences stay on this device. Slurm usernames are display filters,
+// never an authenticated identity or a request parameter.
+const jobPrefsKey = 'gpu-dashboard-my-jobs';
+const jobKey = job => JSON.stringify([job.id, job.user]);
+const pinnedJobs = new Set();
+let myUser = '';
+try {
+  const saved = JSON.parse(window.localStorage.getItem(jobPrefsKey));
+  if (Array.isArray(saved?.pins)) {
+    for (const key of saved.pins) if (typeof key === 'string') pinnedJobs.add(key);
+  }
+  if (typeof saved?.owner === 'string' && saved.owner && saved.owner.length <= 500) {
+    myUser = saved.owner;
+    if (saved.mine === true) state.user = myUser;
+    if (['all','PENDING','RUNNING'].includes(saved.tab)) state.jobState = saved.tab;
+    if ([...nodeDisplayOrder,'@unassigned'].includes(saved.server)) state.server = saved.server;
+    if (researchGroups.some(group => group.name === saved.group)) state.group = saved.group;
+  }
+} catch { /* Storage can be disabled or contain a partial preference. */ }
+function saveJobPrefs() {
+  try {
+    if (!myUser && !pinnedJobs.size) window.localStorage.removeItem(jobPrefsKey);
+    else window.localStorage.setItem(jobPrefsKey, JSON.stringify({
+      owner:myUser, mine:state.user === myUser, server:state.server, group:state.group,
+      tab:state.jobState, pins:[...pinnedJobs]
+    }));
+  } catch { /* Keep the current session usable without persistent storage. */ }
+}
+function updateJobView() {
+  resetJobPage();
+  saveJobPrefs();
+  renderJobs();
+}
+function chooseMyUser() {
+  const people = new Set([...researchGroups.flatMap(group => group.members), ...jobFilterUsers()]);
+  if (myUser) people.add(myUser);
+  people.delete('Unknown');
+  const options = [...people].sort(jobTextOrder.compare).map(user =>
+    `<option value="${esc(user)}">${esc(displayUserName(user))}</option>`).join('');
+  openDialog(`<h2 id="dialog-title">My Jobs</h2>
+    <p class="dialog-subtitle">Save your Slurm username on this device to filter jobs and highlight your allocated GPUs.</p>
+    <form id="my-jobs-form">
+      <label for="my-account">Slurm account</label>
+      <select id="my-account" required><option value="">Choose an account</option>${options}</select>
+      <div class="my-actions">
+        ${myUser ? '<button type="button" id="forget-account">Forget account</button>' : ''}
+        <button type="submit" id="save-account">Show my jobs</button>
+      </div>
+    </form>`, 'PERSONAL SETTINGS', 'my-jobs');
+  const select = $('#my-account');
+  select.value = myUser || state.user;
+  $('#my-jobs-form').onsubmit = event => {
+    event.preventDefault();
+    if (select.value && people.has(select.value)) setMyUser(select.value);
+  };
+  if (myUser) $('#forget-account').onclick = () => setMyUser('');
+  select.focus();
+}
+function setMyUser(user) {
+  myUser = user;
+  window.dashboardMotion.closeDialog($('#detail-dialog'));
+  Object.assign(state, {user, jobState:'all', search:'', server:'', group:''});
+  $('#job-search').value = '';
+  if (!user) pinnedJobs.clear();
+  updateJobView();
+  renderNodes();
+}
+function renderPinControl(job) {
+  const button = $('#pin-job');
+  button.hidden = !job;
+  if (!job) return;
+  const pinned = pinnedJobs.has(jobKey(job));
+  button.setAttribute('aria-pressed', String(pinned));
+  button.textContent = pinned ? 'Unpin job' : 'Pin job';
+  button.title = 'Keep this job first in matching results on this device';
+}
 const average=values=>values.length?values.reduce((a,b)=>a+b,0)/values.length:null;
 const percent=v=>v===null?'—':`${Math.round(v)}%`;
 function getMetrics(){const ns=currentNodes(),js=currentJobs(),gpu=ns.flatMap(n=>n.gpus),known=gpu.filter(g=>g.util!==null);return{total:gpu.length,allocated:gpu.filter(g=>g.allocated).length,idle:ns.filter(n=>!n.state.includes('DRAIN')).reduce((sum,n)=>sum+n.total-n.allocated,0),unavailable:gpu.length-known.length,util:average(known.map(g=>g.util)),running:js.filter(j=>j.state==='RUNNING').length,pending:js.filter(j=>j.state==='PENDING').length,normal:ns.filter(n=>!n.state.includes('DRAIN')).length,nodes:ns.length};}
@@ -135,11 +239,30 @@ function jobMatchesServer(job, server) {
   if (jobIsPending(job)) return hostlistContains(requestedNodeList(job), server);
   return !jobIsUnassigned(job) && hostlistContains(job.target, server);
 }
+function pendingReason(job) {
+  const raw = job.target.trim();
+  // Preserve details such as "(ReqNodeNotAvail, UnavailableNodes:server2)".
+  const detail = raw.replace(/^\(|\)$/g, '').trim().replaceAll('_', ' ');
+  let code = detail.split(',', 1)[0].trim();
+  if (detail.startsWith('Nodes required for job are DOWN, DRAINED or reserved')) code = 'ReqNodeNotAvail';
+  const reported = job.raw?.reason;
+  if (!Object.hasOwn(reasons, code) && reported && reported !== 'None' && Object.hasOwn(reasons, reported)) code = reported;
+  const [label, explanation] = Object.hasOwn(reasons, code) ? reasons[code]
+    : [raw, 'Slurm did not provide a recognized scheduling reason for this job.'];
+  const source = code.startsWith('QOS') && job.raw?.qos ? `${raw} · QoS ${job.raw.qos}` : raw;
+  return {label, explanation, source, code};
+}
+function pendingReasonDetail(job) {
+  if (!jobIsPending(job)) return '';
+  const {source, explanation, code} = pendingReason(job);
+  const quota = code === 'QOSGrpGRES' && job.raw?.qos ? pendingPoolUsage(job.raw.qos) : '';
+  return `<div class="pending-reason-detail"><dt>Pending reason · ${esc(source)}</dt><dd>${esc(explanation)}${quota ? `<strong class="pending-pool-usage">${esc(quota)}</strong>` : ''}</dd></div>`;
+}
 function jobTargetMarkup(job) {
   if (!jobIsPending(job)) return `<span title="${esc(displayNodeList(job.target))}">${esc(displayNodeList(job.target))}</span>`;
   const requested = requestedNodeList(job), label = requested ? `Requested: ${displayNodeList(requested)}` : 'Server not specified';
-  const reason = reasons[job.target.replace(/^\(|\)$/g, '')] || job.target;
-  return `<span class="job-requested-nodes" title="${esc(label)}">${esc(label)}</span><span title="${esc(job.target)}">${esc(reason)}</span>`;
+  const reason = pendingReason(job);
+  return `<span class="job-requested-nodes" title="${esc(label)}">${esc(label)}</span><button type="button" class="job-reason" data-job="${esc(job.id)}" aria-haspopup="dialog" title="${esc(reason.explanation)} · ${esc(reason.source)}">${esc(reason.label)}</button>`;
 }
 function jobFilterUsers() {return [...new Set(jobs.map(job => job.user))].sort((a, b) => a.localeCompare(b));}
 function jobFilterServers() {
@@ -155,6 +278,12 @@ function renderFilterSelect(selector, value, entries) {
   select.value = value;
 }
 function renderJobFilters() {
+  const mine = $('#my-jobs'), settings = $('#my-jobs-settings');
+  const active = !!myUser && state.user === myUser;
+  mine.setAttribute('aria-pressed', String(active));
+  mine.title = myUser ? `${active ? 'Clear filter for' : 'Show jobs for'} ${displayUserName(myUser)}` : 'Choose your Slurm account';
+  settings.hidden = !myUser;
+  settings.title = `Change account · ${displayUserName(myUser)}`;
   const users = jobFilterUsers(), servers = jobFilterServers();
   const options = [
     ['#job-user-filter', state.user, [['', 'All users'], ...users.map(user => [user, displayUserName(user)])]],
@@ -174,11 +303,10 @@ function jobsForFilterCounts() {
 }
 function filteredJobs(all = jobsForFilterCounts()) {
   const rows = all.filter(job => state.jobState === 'all' || job.state === state.jobState);
-  if (!jobSort.key) return rows;
   const direction = jobSort.direction === 'asc' ? 1 : -1;
   // Sort the filtered copy before pagination; never reorder collector data.
   // Numeric collation also preserves array IDs and avoids Number precision loss.
-  return rows.sort((a, b) => {
+  if (jobSort.key) rows.sort((a, b) => {
     const byId = jobIdOrder.compare(a.id, b.id);
     if (jobSort.key === 'priority') {
       const left = pendingPriorityScore(a), right = pendingPriorityScore(b);
@@ -190,6 +318,10 @@ function filteredJobs(all = jobsForFilterCounts()) {
       : jobTextOrder.compare(a.name, b.name);
     return direction * (primary || byId);
   });
+  if (!pinnedJobs.size) return rows;
+  const pinned = [], other = [];
+  for (const job of rows) (pinnedJobs.has(jobKey(job)) ? pinned : other).push(job);
+  return pinned.concat(other);
 }
 function setJobSort(key) {
   if (!Object.hasOwn(jobSortLabels, key)) return;
@@ -214,27 +346,50 @@ function resetJobPage() {if (typeof liveState !== 'undefined') liveState.page = 
 function resetJobFilters() {
   Object.assign(state, {jobState: 'all', search: '', user: '', server: '', group: ''});
   $('#job-search').value = '';
-  resetJobPage(); renderJobs();
+  updateJobView();
 }
 function renderJobs(){renderJobFilters();renderJobSort();const all=jobsForFilterCounts(),rows=filteredJobs(all);$('#job-count').textContent=all.length;$('#total-jobs').textContent=all.length;$('#running-jobs').textContent=all.filter(j=>j.state==='RUNNING').length;$('#pending-jobs').textContent=all.filter(j=>j.state==='PENDING').length;$('#job-rows').innerHTML=rows.length?rows.map(j=>`<tr><td class="mono">${j.id}</td><td class="job-name-cell"><button class="job-name" data-job="${j.id}" title="${esc(j.name)}">${esc(j.name)}</button></td><td><span class="job-user">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">—</td><td class="mono">${j.gpus}</td><td class="job-target-cell ${j.state==='PENDING'?'pending-reason':'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${j.id}" aria-label="Job ${j.id} details">${icon('arrow')}</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty-state">No matching jobs. Try another search or filter.</td></tr>';$('#result-count').textContent=`Showing ${rows.length} of ${all.length} jobs`;document.querySelectorAll('.jobs-tabs [data-state]').forEach(b=>{b.classList.toggle('active',b.dataset.state===state.jobState);b.setAttribute('aria-pressed',String(b.dataset.state===state.jobState));});return rows;}
 function render(){renderNodes();renderJobs();}
-function openDialog(html,eyebrow,view='',detailId=''){$('#dialog-content').innerHTML=html;$('#dialog-eyebrow').textContent=eyebrow;const dialog=$('#detail-dialog');dialog.dataset.view=view;dialog.dataset.detailId=detailId;window.dashboardMotion.openDialog(dialog);dialog.scrollTop=0;}
+function openDialog(html, eyebrow, view = '', detailId = '') {
+  $('#dialog-content').innerHTML = html;
+  $('#dialog-eyebrow').textContent = eyebrow;
+  const dialog = $('#detail-dialog');
+  dialog.dataset.view = view;
+  dialog.dataset.detailId = detailId;
+  renderPinControl(view === 'job' && jobs.find(job => job.id === detailId));
+  window.dashboardMotion.openDialog(dialog);
+  dialog.scrollTop = 0;
+}
 function showGroups(){
   const memberCount=researchGroups.reduce((total,group)=>total+group.members.length,0);
   openDialog(`<h2 id="dialog-title">Research groups</h2><p class="dialog-subtitle">${memberCount} members</p><div class="research-groups">${researchGroups.map((group,index)=>`<section class="research-group" aria-labelledby="research-group-${index}"><div class="research-group-heading"><h3 id="research-group-${index}">${esc(group.name)}</h3><span class="count-chip" aria-label="${group.members.length} members">${group.members.length}</span></div><ul class="research-group-members">${group.members.map(username=>`<li>${esc(displayUserName(username))}</li>`).join('')}</ul></section>`).join('')}</div>`,'LAB DIRECTORY');
 }
 const detailItem=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
 function showNode(id){const n=nodes.find(n=>n.id===id);if(!n)return;const assigned=jobs.filter(j=>j.target===id);openDialog(`<h2 id="dialog-title">${esc(displayNodeName(n.id))}</h2><p class="dialog-subtitle">${partitionMeta[n.partition].model} × ${n.total} · ${n.partition}</p><dl class="detail-grid">${detailItem('Slurm state',n.state)}${detailItem('Allocated GPUs',`${n.allocated} / ${n.total}`)}${detailItem('Allocated CPUs',`${n.cpuAllocated} / ${n.cpu}`)}${n.reason?detailItem('Reason',n.reason):''}${detailItem('Collected at','Sep 22, 2026, 10:40 KST · Sample')}</dl><div class="dialog-gpus">${n.gpus.map(g=>`<div class="dialog-gpu ${g.util===null?'gpu-offline':''}"><strong>GPU ${g.index}</strong>${g.util===null?'No metrics':g.allocated?'Allocated':'Idle'}<span>Compute ${percent(g.util)}</span><span>${g.memoryUsed===null?'—':g.memoryUsed+' / '+g.memory+' GB'}</span><span>${g.temp===null?'—':g.temp+' °C'}</span></div>`).join('')}</div>${assigned.length?`<p class="dialog-jobs" style="margin-top:16px">Running jobs: ${assigned.map(j=>`${j.id} · ${j.name}`).join('<br>')}</p>`:''}`,'GPU NODE · SAMPLE DATA');}
-function showJob(id){const j=jobs.find(j=>j.id===id);if(!j)return;openDialog(`<h2 id="dialog-title">${esc(j.name)}</h2><p class="dialog-subtitle">Job ${j.id} · ${esc(displayUserName(j.user))}</p><dl class="detail-grid">${detailItem('State',j.state)}${detailItem('Partition',j.partition)}${detailItem(j.state==='RUNNING'?'Allocated GPUs':'Requested GPUs',`${j.gpus}`)}${detailItem(j.state==='RUNNING'?'Elapsed':'Time pending',j.elapsed)}${detailItem(j.state==='RUNNING'?'Assigned node':'Pending reason',j.state==='RUNNING'?displayNodeList(j.target):j.target)}${detailItem(j.state==='RUNNING'?'GPU indices':'Assigned node',j.state==='RUNNING'?j.indices.join(', '):'Not yet allocated')}</dl>`,'SLURM JOB · SAMPLE DATA');}
+function showJob(id){const j=jobs.find(j=>j.id===id);if(!j)return;openDialog(`<h2 id="dialog-title">${esc(j.name)}</h2><p class="dialog-subtitle">Job ${j.id} · ${esc(displayUserName(j.user))}</p><dl class="detail-grid">${pendingReasonDetail(j)}${detailItem('State',j.state)}${detailItem('Partition',j.partition)}${detailItem(j.state==='RUNNING'?'Allocated GPUs':'Requested GPUs',`${j.gpus}`)}${detailItem(j.state==='RUNNING'?'Elapsed':'Time pending',j.elapsed)}${j.state==='RUNNING'?detailItem('Assigned node',displayNodeList(j.target)):''}${detailItem(j.state==='RUNNING'?'GPU indices':'Assigned node',j.state==='RUNNING'?j.indices.join(', '):'Not yet allocated')}</dl>`,'SLURM JOB · SAMPLE DATA');}
 function showDataInfo(){openDialog('<h2 id="dialog-title">Sample data</h2><p class="dialog-subtitle">This view uses a sample cluster snapshot.</p><div class="dialog-copy"><p>Node reports use <code>POST /api/report/node</code> and Slurm reports use <code>POST /api/report/slurm</code>.</p><p>The live dashboard displays reports received from the configured collectors. Sample data is provided separately for previewing the interface.</p><p>All nodes, job names, users, and metrics in this sample are fictional.</p></div>','DATA SOURCE');}
 document.querySelectorAll('[data-job-sort]').forEach(button => button.addEventListener('click', () => setJobSort(button.dataset.jobSort)));
 $('#show-groups')?.addEventListener('click',showGroups);
 $('#job-search').addEventListener('input',e=>{state.search=e.target.value;resetJobPage();renderJobs();});
-$('#job-user-filter').addEventListener('change',e=>{state.user=e.target.value;resetJobPage();renderJobs();});
-$('#job-server-filter').addEventListener('change',e=>{state.server=e.target.value;resetJobPage();renderJobs();});
-$('#job-group-filter').addEventListener('change',e=>{state.group=e.target.value;resetJobPage();renderJobs();});
+$('#my-jobs').addEventListener('click', () => {
+  if (!myUser) return chooseMyUser();
+  state.user = state.user === myUser ? '' : myUser;
+  updateJobView();
+});
+$('#my-jobs-settings').addEventListener('click', chooseMyUser);
+$('#pin-job').addEventListener('click', () => {
+  const job = jobs.find(item => item.id === $('#detail-dialog').dataset.detailId);
+  if (!job) return;
+  const key = jobKey(job);
+  if (!pinnedJobs.delete(key)) pinnedJobs.add(key);
+  renderPinControl(job);
+  updateJobView();
+});
+$('#job-user-filter').addEventListener('change',e=>{state.user=e.target.value;updateJobView();});
+$('#job-server-filter').addEventListener('change',e=>{state.server=e.target.value;updateJobView();});
+$('#job-group-filter').addEventListener('change',e=>{state.group=e.target.value;updateJobView();});
 $('#reset-job-filters').addEventListener('click',resetJobFilters);
-document.querySelectorAll('.jobs-tabs [data-state]').forEach(b=>b.addEventListener('click',()=>{state.jobState=b.dataset.state;resetJobPage();renderJobs();}));
+document.querySelectorAll('.jobs-tabs [data-state]').forEach(b=>b.addEventListener('click',()=>{state.jobState=b.dataset.state;updateJobView();}));
 document.addEventListener('click',e=>{const node=e.target.closest('[data-node]'),job=e.target.closest('[data-job]');if(node)showNode(node.dataset.node);if(job)showJob(job.dataset.job);});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)&&!$('#detail-dialog').open){e.preventDefault();$('#job-search').focus();$('#jobs').scrollIntoView({behavior:'smooth'});}});
 mountIcons();

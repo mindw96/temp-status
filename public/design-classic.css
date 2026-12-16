@@ -327,7 +327,7 @@
   .research-group-heading .count-chip, .sbatch-rankings-position {
     color: var(--action-ink); background: var(--accent-wash);
   }
-  .gpu-rule-pools dd, .sbatch-rankings-count { color: var(--action-ink); font-weight: 600 }
+  .sbatch-rankings-count { color: var(--action-ink); font-weight: 600 }
   .detail-grid {
     grid-template-columns: repeat(2, minmax(0,1fr));
     background: none; border: 0; gap: 8px; margin-block: 16px;

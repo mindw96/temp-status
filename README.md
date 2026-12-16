@@ -2,7 +2,7 @@
 
 연구실 GPU·Slurm 대시보드의 소스 저장소입니다. 현재 기본 배포 주소는 **[연구실 대시보드](https://status.nlp.io.kr/)**이며 로그인 없이 열람할 수 있습니다. 기존 Render `temp-status` 서비스에 연결한 도메인이므로 새 Blueprint나 서비스를 만들 필요는 없습니다. 설정과 새 환경에 배포하는 방법은 [Render 운영 안내](RENDER_SETUP.md)를 참고하세요.
 
-임시 Kubernetes 환경은 **[A100 작업 현황](https://status.nlp.io.kr/a100)**에서 별도로 확인합니다. 작업별 GPU 활동·VRAM, 연구실 GPU 요청 쿼터와 GPFS 저장공간을 표시하며, 기존 Slurm 페이지와 수신 토큰·데이터를 분리합니다. 수집기 설치와 종료 방법은 [A100 운영 안내](A100_SETUP.md)를 참고하세요.
+A100은 대여 기간에만 연결되며, 대여 기간 외에는 보고서가 없어도 정상입니다. 임시 Kubernetes 환경은 **[A100 작업 현황](https://status.nlp.io.kr/a100)**에서 별도로 확인합니다. 작업별 GPU 활동·VRAM, 연구실 GPU 요청 쿼터와 GPFS 저장공간을 표시하며, 기존 Slurm 페이지와 수신 토큰·데이터를 분리합니다. 수집기 설치와 종료 방법은 [A100 운영 안내](A100_SETUP.md)를 참고하세요.
 
 A100 화면은 **Running jobs**만 표시합니다. 완료·실패·대기 작업은 수집·전송·화면에서 제외하며, 사용자 필터와 검색은 실행 중인 작업에 적용됩니다. 작업이 더 이상 실행 중으로 보고되지 않으면 카드가 사라지고 열린 상세창도 해당 작업이 현재 목록에 없음을 표시합니다. GPU UTIL·VRAM, 연구실 GPU 할당량과 공유 저장공간은 계속 갱신합니다.
 
@@ -47,6 +47,14 @@ GitHub 업로드에는 웹 화면, 수신 API, D1 스키마, 수집기 연결 �
 상단 **Groups** 버튼은 연구 그룹별 구성원 팝업을 엽니다. RAG&Reasoning, Merging, Knowledge Editing, Agent&Diffusion과 Unassigned(미포함)의 29명을 표시하며, UID는 포함하지 않습니다. 이름은 같은 `userDisplayNames`를 사용하고 한글 별칭이 없는 `nash`는 사용자명만 표시합니다. 그룹 명단은 `public/app.js`의 `researchGroups`에서 관리하는 표시용 정보이며 서버 계정·Slurm 권한과는 별개입니다. 팝업은 닫기 버튼·Esc·바깥 영역 클릭으로 닫을 수 있습니다.
 
 서버 이름 옆 같은 줄의 **On / Off**는 수집기 보고 상태입니다. 최근 3분 이내 보고는 On, 이전 보고는 있지만 3분 이상 새 보고가 없으면 Off이며, 실제 전원을 직접 측정한 값은 아닙니다. 대시보드 조회 실패 또는 유효한 보고가 없는 경우에는 Unknown을 표시합니다. 옆의 **Slurm**은 별도 Slurm 보고의 Drain, Mix, Idle 등 상태이며, Slurm 보고가 오래되거나 없으면 Unknown입니다. 상태 위에 마우스를 올리면 판단 기준과 원문을 확인할 수 있습니다. 서버가 **Off**이면 모든 GPU 슬롯은 비활성 빈 상태로 표시합니다. 마지막 보고의 Job ID·사용자·작업명을 숨기고 UTIL·VRAM은 `—`로 표시하며 그래프를 비웁니다. 이는 사용 가능한 GPU가 아니라 보고가 끊겨 사용할 수 없는 표시 상태입니다. 최신 노드 보고로 On이 되면 작업·계측 표시를 복원합니다. Slurm 작업 목록은 별도 Slurm 보고를 유지합니다.
+
+**My Jobs**에서 Slurm 계정을 한 번 선택하면 버튼으로 내 작업만 보거나 전체 사용자로 돌아갈 수 있습니다. 사용자 필터와 같은 계정을 사용하므로 Running·Pending 및 서버·그룹 조건을 함께 적용할 수 있습니다. 본인이 Slurm에서 할당받은 GPU에는 작은 강조선이 표시됩니다. 선택한 계정과 필터(서버·그룹·상태·내 작업 여부)는 브라우저의 `gpu-dashboard-my-jobs` 설정에 저장됩니다. 검색어는 저장하지 않습니다. 로그인이나 접근 권한 부여 기능은 없습니다.
+
+상세창에서 **Pin job**을 누르면 현재 필터에 맞는 작업 중 맨 위에 표시됩니다. 고정은 ID와 사용자명으로 구분하고 새 Slurm 보고에서 사라지면 해제합니다. **Reset filters**는 계정과 고정을 유지합니다. **My Jobs** 옆 화살표에서 계정을 바꾸거나 **Forget account**로 개인 설정과 고정을 모두 지울 수 있습니다.
+
+Pending 행의 **Reason**에 마우스를 올리면 짧은 설명이 나오며, 클릭하면 작업 상세창에서 원문과 설명을 확인할 수 있습니다. `QOSGrpGRES`에 해당하는 최신 풀 정보가 있으면 Rule과 같은 기준의 할당량과 잔여 한도를 함께 보여줍니다. Slurm의 대기 사유만으로 시작 시각을 예측하지 않습니다.
+
+모바일에서 두 페이지 상단의 **Install app**으로 홈 화면에 **NLP Status**를 추가할 수 있습니다. 설치 창을 지원하지 않는 경우 Safari와 Chrome의 직접 추가 방법을 안내합니다. 설치 버전은 메인 대시보드에서 시작하며 현재 보고서를 보려면 인터넷 연결이 필요합니다. 오래된 보고서를 오프라인 데이터로 저장하지 않습니다.
 
 Slurm jobs의 **User**와 **Server** 선택은 검색어·작업 상태와 함께 적용됩니다. 서버 필터는 실행 중인 작업의 실제 배정 노드와 Pending 작업의 명시적 요청 노드(`req_node_list`)를 기준으로 합니다. Pending 행에는 **Requested: Server2**처럼 요청 서버와 대기 사유를 함께 표시하며, 요청 노드가 보고되지 않으면 **Server not specified**로 표시합니다. 대기 사유나 `batch_host`로 서버를 추정하지 않습니다. 모든 Pending 작업은 **Unassigned / pending**에서도 확인할 수 있습니다. 여러 서버에 걸친 배정·요청은 해당 서버 각각에서 조회할 수 있으며, 요청 서버가 최종 배정을 의미하지는 않습니다. 30초 자동 갱신 중에도 선택한 조건을 유지하고, **Reset filters**로 모든 작업 필터를 초기화할 수 있습니다. 필터를 바꾸면 첫 페이지부터 표시합니다. Partition과 Elapsed는 작업 상세창에서 확인할 수 있으며, 별도 파티션 필터는 표시하지 않습니다.
 
@@ -198,7 +206,7 @@ GPU 카드의 사용자·Job은 Slurm의 실제 장치 할당 기준입니다. �
 
 Server1·2·4의 GPU 카드에는 작업의 Slurm QoS에 따라 작은 그룹·풀 배지를 표시합니다. Server1의 `lg_s1_rag`는 **R&R**, `lg_s1_merging`은 **Merging**, `lg_s1_leesh`는 **Leesh**, Server2의 `lg_s2_editing`은 **Editing**(Knowledge Editing), `lg_s2_agent`는 **A&D**(Agent&Diffusion), `lg_s2_chunmei`는 **Mei**(Chunmei), Server4의 `lg_s4_rag`는 **R&R**, `lg_s4_shared`는 **Shared**, `lg_s4_zuchi`는 **Zuchi**, `lg_s4_leeki`는 **LeeKI**입니다. 배지에 마우스를 올리면 전체 그룹명을 확인할 수 있습니다. 사용자 소속이나 물리 GPU 번호로 구분하지 않으므로 R&R 소속 사용자가 공용 QoS로 실행한 작업도 Shared로 표시합니다. 수집기는 기존 `squeue --json` 일괄 조회에서 작업 ID가 정확히 일치한 QoS만 전달합니다. 미할당·누락·모호한 작업·오래된 보고·Off 상태에는 배지가 없습니다. Server4의 미포함(Unassigned) 사용자 작업에 쓰이는 `lg_s4_open`도 화면에서는 **Shared**로 표시합니다. 이 표시 규칙은 실제 Slurm QoS·권한·할당 한도를 변경하지 않으며, Server1·2의 `_open`에는 배지를 표시하지 않습니다.
 
-상단 **Rule** 버튼은 서버별 GPU 풀 배정 한도를 기존 상세 팝업에 표시합니다. Slurm 수집기가 읽기 전용 `sacctmgr -n -P show qos format=Name,GrpTRES` 일괄 조회를 60초마다 캐시하고, 기존 30초 대시보드 갱신으로 전달하므로 규칙 변경에 별도 프런트엔드 요청이 필요하지 않습니다. 숫자는 현재 실행 사용량이나 사용자별 요청 한도가 아니라 QoS의 명시적인 `gres/gpu` 풀 한도입니다. `0`은 그대로 표시하며, 명시된 전체 GPU 한도가 없으면 **Not specified**, 조회 실패·3분 이상 지연 시에는 **Current GPU rules unavailable**로 표시합니다. CPU·open 정책은 별도 배정으로 합산하지 않으며, Leesh·Mei·LeeKI·Zuchi 항목은 Rule 팝업에서 제외합니다. Server4의 NDMI 0·1번은 기존 예약 정보로 별도 표시합니다. 새 QoS의 표시 이름을 모르면 원래 QoS 이름을 보여주고, 기존 그룹은 GPU 배지 이름을 재사용합니다.
+상단 **Rule** 버튼은 서버별 GPU 풀 배정 한도를 기존 상세 팝업에 표시합니다. Slurm 수집기가 읽기 전용 `sacctmgr -n -P show qos format=Name,GrpTRES` 일괄 조회를 60초마다 캐시하고, 기존 30초 대시보드 갱신으로 전달하므로 규칙 변경에 별도 프런트엔드 요청이 필요하지 않습니다. **Allocated**는 해당 서버와 QoS에 배정된 GPU 수, **Limit**는 QoS에 명시된 `gres/gpu` 한도, **Quota left**는 한도에서 배정 수를 뺀 값(최소 0)입니다. Pending 요청이나 사용자의 그룹으로 배정량을 추정하지 않습니다. 서버별 **unallocated**는 Slurm에서 할당하지 않은 GPU 수입니다. 풀에 한도가 남아도 다른 그룹의 할당이나 노드 상태 등으로 즉시 실행하지 못할 수 있습니다. 불확실한 값은 **—**로 표시합니다. `0`은 그대로 표시하며, 명시된 전체 GPU 한도가 없으면 **Not specified**, 조회 실패·3분 이상 지연 시에는 **Current GPU rules unavailable**로 표시합니다. CPU·open 정책은 별도 배정으로 합산하지 않으며, Leesh·Mei·LeeKI·Zuchi 항목은 Rule 팝업에서 제외합니다. Server4의 NDMI 0·1번은 Slurm 관리 GPU에서 제외하고 프로세스가 관측된 장치 수를 따로 표시합니다. 새 QoS의 표시 이름을 모르면 원래 QoS 이름을 보여주고, 기존 그룹은 GPU 배지 이름을 재사용합니다.
 
 Server4는 Slurm에 등록된 GPU 2–7번만 GRES 인덱스 0–5에 연결합니다. GPU 0·1번은 장치 사용량을 보고하며, 최신 보고에서 작업이 확인되면 재난연 과제용 **NDMI** 배지를 표시합니다.
 

@@ -84,3 +84,29 @@ blocked.design.click();
 blocked.theme.click();
 blocked.check('classic', 'dark');
 console.log('PASS: Dashboard design controls, pre-paint selection, independent theme, storage sync and fallback.');
+
+// Installation uses one native prompt per gesture and an accessible manual
+// fallback. Do not show installation controls inside an installed window.
+const installSource = await asset('install.js');
+for (const installed of [true, false]) {
+  const target = new EventTarget(), button = new EventTarget();
+  const record = {mounted:0, prompt:0, instructions:0};
+  const element = {replaceWith(){record.mounted++},append(){},insertAdjacentHTML(){}};
+  button.getClientRects = () => [1];
+  target.matchMedia = () => ({matches:installed});
+  target.dashboardMotion = {openDialog(){record.instructions++}};
+  const document = {body:element,querySelector:()=>element,createElement:()=>element,getElementById:()=>button};
+  vm.runInNewContext(installSource, {document,window:target,navigator:{}});
+  assert.equal(record.mounted, installed ? 0 : 1);
+  if (installed) continue;
+  const prompt = new Event('beforeinstallprompt',{cancelable:true});
+  prompt.prompt = async () => record.prompt++;
+  target.dispatchEvent(prompt);
+  assert.ok(prompt.defaultPrevented);
+  button.dispatchEvent(new Event('click'));
+  assert.equal(record.prompt, 1);
+  button.dispatchEvent(new Event('click'));
+  assert.equal(record.instructions, 1);
+  target.dispatchEvent(new Event('appinstalled'));
+  assert.ok(button.hidden);
+}
