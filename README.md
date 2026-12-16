@@ -246,18 +246,12 @@ Baro(`baro-1`)는 2026-09-27 대여 종료에 따라 대시보드에서 제외�
 
 ## 개발 및 검증
 
-Node 24와 pnpm을 사용합니다.
+Node 24와 pnpm을 사용합니다. macOS와 Linux에서 `pnpm test`를 실행하면 빌드 후 JavaScript와 Python 3 테스트가 모두 실행됩니다. 배포할 정적 파일을 추가할 때는 `scripts/static-assets.mjs`의 목록에 등록하면 Worker 빌드와 Render 캐시에 함께 적용됩니다.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm db:generate
-pnpm build
-node scripts/test-worker.mjs
-node scripts/test-gpu-jobs.mjs
-node scripts/test-job-filters.mjs
-python3 scripts/test-collector-bridge.py
-python3 scripts/test-slurm-allocations.py
-python3 scripts/test-gres-device-mapping.py
+pnpm test
 pnpm deploy:check
 node scripts/preview.mjs
 ```

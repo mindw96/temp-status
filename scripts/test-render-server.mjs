@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {gunzipSync, brotliDecompressSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
+import {STATIC_ASSETS} from './static-assets.mjs';
 import {createRenderServer} from './render-server.mjs';
 
 const token = 'render-http-test-only';
@@ -168,7 +169,8 @@ try {
   assert.deepEqual(brotliDecompressSync(differentEncoding.body), htmlBytes);
   const headNotModified = await raw(base, '/', {method: 'HEAD', headers: {'Accept-Encoding': 'br', 'If-None-Match': differentEncoding.headers.etag}});
   assert.equal(headNotModified.status, 304); assert.equal(headNotModified.body.length, 0);
-  for (const path of ['/design-system.css', '/styles.css', '/design-classic.css', '/theme.js', '/motion.css', '/design-vapple.css', '/design-vapple-a100.css', '/design-vtoss.css', '/design-vtoss-a100.css', '/motion.js', '/app.js', '/gpu-jobs.js', '/live.js']) {
+  for (const path of STATIC_ASSETS) {
+    if (path === '/index.html') continue; // Already verified through '/' above.
     const asset = await raw(base, path, {headers: {'Accept-Encoding': 'br'}});
     assert.equal(asset.status, 200);
     assert.notEqual(asset.headers.etag, differentEncoding.headers.etag);

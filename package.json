@@ -11,6 +11,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "db:generate": "drizzle-kit generate",
     "start": "node scripts/render-server.mjs",
+    "test": "node scripts/build.mjs && node --test scripts/test-*.mjs && for file in scripts/test-*.py; do python3 -B \"$file\" || exit 1; done",
     "test:render": "node scripts/build.mjs && node scripts/test-render-server.mjs"
   },
   "devDependencies": {

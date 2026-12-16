@@ -1,5 +1,14 @@
 import {readFile,mkdir,writeFile,cp} from 'node:fs/promises';
-const assets={};for(const [name,type] of [['index.html','text/html; charset=utf-8'],['design-system.css','text/css; charset=utf-8'],['styles.css','text/css; charset=utf-8'],['design-classic.css','text/css; charset=utf-8'],['theme.js','application/javascript; charset=utf-8'],['motion.css','text/css; charset=utf-8'],['design-vapple.css','text/css; charset=utf-8'],['design-vapple-a100.css','text/css; charset=utf-8'],['design-vtoss.css','text/css; charset=utf-8'],['design-vtoss-a100.css','text/css; charset=utf-8'],['motion.js','application/javascript; charset=utf-8'],['app.js','application/javascript; charset=utf-8'],['gpu-jobs.js','application/javascript; charset=utf-8'],['live.js','application/javascript; charset=utf-8'],['fun-jobs.js','application/javascript; charset=utf-8'],['fun-jobs.css','text/css; charset=utf-8'],['sbatch-rankings.js','application/javascript; charset=utf-8'],['sbatch-rankings.css','text/css; charset=utf-8'],['a100.html','text/html; charset=utf-8'],['a100.css','text/css; charset=utf-8'],['a100.js','application/javascript; charset=utf-8']])assets['/'+name]={body:await readFile('public/'+name,'utf8'),type};
+import {extname} from 'node:path';
+import {STATIC_ASSETS} from './static-assets.mjs';
+
+const types = {'.html':'text/html', '.css':'text/css', '.js':'application/javascript'};
+const assets = {};
+for (const path of STATIC_ASSETS) {
+  const mime = types[extname(path)];
+  if (!mime) throw new Error('Unknown asset type for ' + path);
+  assets[path] = {body:await readFile('public' + path, 'utf8'), type:mime + '; charset=utf-8'};
+}
 await mkdir('dist/server',{recursive:true});
 await writeFile('dist/server/index.js',`const ASSETS=${JSON.stringify(assets)};\n`+await readFile('src/worker.js','utf8'));
 await cp('src/a100.js','dist/server/a100.js');

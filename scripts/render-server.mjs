@@ -5,11 +5,11 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {gzip as gzipCallback, brotliCompress as brotliCallback, constants as zlibConstants} from 'node:zlib';
 import worker from '../dist/server/index.js';
+import {STATIC_ASSETS} from './static-assets.mjs';
 import {localDB} from './local-db.mjs';
 
 const MAX_BODY = 8 * 1024 * 1024;
 const gzip = promisify(gzipCallback), brotli = promisify(brotliCallback);
-const STATIC_ASSETS = new Set(['/index.html', '/design-system.css', '/styles.css', '/design-classic.css', '/theme.js', '/motion.css', '/design-vapple.css', '/design-vapple-a100.css', '/design-vtoss.css', '/design-vtoss-a100.css', '/motion.js', '/app.js', '/gpu-jobs.js', '/live.js', '/fun-jobs.js', '/fun-jobs.css', '/sbatch-rankings.js', '/sbatch-rankings.css', '/a100.html', '/a100.css', '/a100.js']);
 class PayloadTooLarge extends Error {}
 
 function readBody(req, maxBody = MAX_BODY) {
