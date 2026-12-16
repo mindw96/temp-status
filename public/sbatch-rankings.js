@@ -18,7 +18,7 @@
   const timeFormat = new Intl.DateTimeFormat('en-GB', {timeZone:'Asia/Seoul', month:'short', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'});
   const countLabel = (value, unit) => `${numberFormat.format(value)} ${unit}${value === 1 ? '' : 's'}`;
   let opened = false, selected = 'today', payload = null, savedRankings = null;
-  let errorMessage = '', failureCount = 0, nextRequestAt = 0, clockOffset = 0;
+  let errorMessage = '', failureCount = 0, nextRequestAt = 0, staleAt = 0;
   let activeRequest = null, refreshTimer = null;
 
   const userLabel = value => typeof displayUserName === 'function' ? displayUserName(value) : value;
@@ -76,7 +76,7 @@
     list.replaceChildren(...records.map(recordElement));
     const unavailable = payload?.rankings?.status === 'unavailable';
     const waiting = payload?.rankings === null;
-    const stale = payload?.stale || (rankings?.collected_at && Date.now() + clockOffset - Date.parse(rankings.collected_at) >= freshnessMs);
+    const stale = payload?.stale || (rankings && Date.now() >= staleAt);
     let message = '', warning = false;
     if (errorMessage) {
       message = errorMessage + (rankings ? ' Showing the last available counts.' : ' Submission counts are not available yet.');
@@ -130,7 +130,10 @@
   function schedule() {
     clearTimeout(refreshTimer);
     if (!opened || document.hidden || activeRequest) return;
-    refreshTimer = setTimeout(load, Math.max(0, nextRequestAt - Date.now()));
+    const now = Date.now();
+    if (now < staleAt && staleAt < nextRequestAt) {
+      refreshTimer = setTimeout(() => {render(); schedule();}, staleAt - now);
+    } else refreshTimer = setTimeout(load, Math.max(0, nextRequestAt - now));
   }
 
   function pause() {
@@ -158,7 +161,6 @@
       if (!validPayload(data)) throw new Error('Invalid ranking response.');
       if (activeRequest !== request) return;
       payload = data;
-      clockOffset = data.serverTime - Date.now();
       if (data.rankings?.collected_at) {
         const incomingTime = Date.parse(data.rankings.collected_at);
         const savedTime = savedRankings ? Date.parse(savedRankings.collected_at) : null;
@@ -166,6 +168,11 @@
         if (!savedRankings || incomingTime > savedTime
           || (incomingTime === savedTime && data.rankings.status === 'ok')) savedRankings = data.rankings;
       }
+      // Match the API's inclusive three-minute limit and the next KST midnight.
+      staleAt = !data.stale && savedRankings ? Date.now() - data.serverTime + Math.min(
+        Math.min(data.receivedAt, Date.parse(savedRankings.collected_at)) + freshnessMs + 1,
+        Date.parse(savedRankings.periods.today.start) + 86_400_000
+      ) : 0;
       errorMessage = '';
       failureCount = 0;
       nextRequestAt = Date.now() + refreshMs;

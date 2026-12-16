@@ -330,12 +330,21 @@ for (const offset of [-300000, 300000]) {
 const lastQueue = browser({hidden:true});
 const oldQueue = allocationSnapshot(lastQueue);
 oldQueue.slurm.receivedAt -= 600000;
+Object.assign(oldQueue.nodes[0].data.gpus[0].processes[0], {username: 'node-user', slurm_job_name: 'Node task'});
 lastQueue.responses.push({status:200, body:oldQueue});
 await lastQueue.visibility(false);
 assert.equal(lastQueue.evaluate('nodeStatus(nodes[0]).connection'), 'On');
 assert.equal(lastQueue.element('#jobs-freshness').hidden, false);
 assert.ok(lastQueue.element('#jobs-freshness').textContent.includes(lastQueue.evaluate('clockText(liveState.snapshot.slurm.receivedAt)')));
 assert.match(lastQueue.element('#job-rows').innerHTML, /Training/);
+// A matching ID in an expired queue cannot override a fresh process identity.
+lastQueue.evaluate("showNode('devbox')");
+for (const selector of ['#node-grid', '#dialog-content']) {
+  const html = lastQueue.element(selector).innerHTML;
+  assert.match(html, /Observed: node-user/);
+  assert.match(html, /Node task/);
+  assert.doesNotMatch(html, /lab-user|Training|data-job=/);
+}
 for (const selector of ['#job-count','#running-jobs','#pending-jobs','#total-jobs']) {
   assert.equal(lastQueue.element(selector).textContent, '—');
 }
@@ -348,6 +357,7 @@ lastQueue.responses.push({status:200, body:lastQueue.snapshot()});
 await lastQueue.advance(30000);
 assert.equal(lastQueue.element('#jobs-freshness').hidden, true);
 assert.equal(lastQueue.element('#running-jobs').textContent, 1);
+assert.match(lastQueue.element('#node-grid').innerHTML, /data-job="1" data-source="process"/);
 
 // Open dialogs track the same snapshot without reopening, scrolling to top, or reporting a missing job as completed after an error.
 const details = browser({hidden:true});
@@ -496,6 +506,14 @@ for (const card of offlineCards()) {
   assert.match(card, / occupied/);
   assert.match(card, /Training/);
 }
+// Slurm reserved two GPUs, but one of the scheduler indices is unmapped.
+offlineGpus.evaluate('liveState.snapshot.nodes[0].data.gpus[1].slurm_gres_index=null; normalizeSnapshot(liveState.snapshot); render()');
+assert.match(offlineGpus.element('#node-grid').innerHTML, /GPUS <strong>— \/ 2/);
+assert.match(offlineCards()[0], /Training/);
+assert.match(offlineCards()[1], /Allocation unavailable/);
+assert.match(offlineGpus.evaluate('jobDetailMarkup("1")'), /Server1 \/ GPU 0 \(1 of 2 mapped\)/);
+offlineGpus.evaluate('liveState.snapshot.nodes[0].data.gpus[1].slurm_gres_index=1; normalizeSnapshot(liveState.snapshot); render()');
+assert.match(offlineGpus.element('#node-grid').innerHTML, /GPUS <strong>2 \/ 2/);
 const assertOfflineCards = () => {
   const cards = offlineCards();
   assert.equal(cards.length, 2);
@@ -516,6 +534,9 @@ const assertOfflineCards = () => {
 // The exact Off boundary also applies if a detail is opened between polls.
 offlineGpus.evaluate('nodes[0].receivedAt=Date.now()-180000');
 assertOfflineCards();
+offlineGpus.evaluate('showJob("1")');
+assert.doesNotMatch(offlineGpus.element('#dialog-content').innerHTML, /Server1 \/ GPU/);
+assert.match(offlineGpus.element('#dialog-content').innerHTML, /Device mapping unavailable/);
 offlineGpus.evaluate('liveState.snapshot.nodes[0].receivedAt=Date.now()-180000; normalizeSnapshot(liveState.snapshot); render();');
 assertOfflineCards();
 assert.match(offlineGpus.element('#job-rows').innerHTML, /Training/);

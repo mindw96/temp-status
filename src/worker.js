@@ -11,9 +11,10 @@ const json=(value,status=200)=>new Response(JSON.stringify(value),{status,header
 const text=(v,max=250)=>typeof v==='string'?v.slice(0,max):typeof v==='number'?String(v):'';
 const number=v=>typeof v==='number'&&Number.isFinite(v)?v:null;
 const gresIndex = value => Number.isInteger(value) && value >= 0 && value <= 255 ? value : null;
-function gpuAllocations(value) {
+function gpuAllocations(value, allocated) {
   if (!Array.isArray(value) || value.length > 256) return null;
   const nodes = new Set(), allocations = [];
+  let total = 0;
   for (const entry of value) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)
       || typeof entry.node !== 'string' || !Array.isArray(entry.gres_indices)
@@ -25,12 +26,13 @@ function gpuAllocations(value) {
       if (gresIndex(index) === null || indices.has(index)) return null;
       indices.add(index);
     }
+    total += indices.size;
     nodes.add(node);
     allocations.push({node, gres_indices: [...indices]});
   }
   // Empty means a confirmed zero allocation. Any malformed entry makes the
   // entire mapping unknown so a partial map cannot falsely mark a GPU as free.
-  return allocations;
+  return /^\d+$/.test(allocated) && total !== Number(allocated) ? null : allocations;
 }
 function gpuRules(value) {
   const unavailable = {status: 'unavailable', collected_at: null, pools: []};
@@ -74,8 +76,47 @@ function storageFailure(error) {
 }
 async function authorized(request,expected){if(!expected)return false;const actual=request.headers.get('X-Status-Token')||'';if(!actual||actual.length>1024)return false;const a=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(actual))),b=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(expected)));let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;}
 const a100ReportingEnabled=env=>typeof env.A100_REPORT_TOKEN==='string'&&Boolean(env.A100_REPORT_TOKEN.trim())&&env.A100_REPORT_TOKEN.length<=1024&&env.A100_REPORT_TOKEN!==env.STATUS_REPORT_TOKEN;
-function validate(payload,type){if(!payload||typeof payload!=='object'||Array.isArray(payload))throw new Error('JSON object required');if(type==='node'){if(typeof payload.server_name!=='string'||!payload.server_name.trim()||payload.server_name.length>128||!Array.isArray(payload.gpus)||payload.gpus.length>256)throw new Error('server_name and gpus are required');const clean={server_name:payload.server_name.trim()};for(const key of ['cpu_percent','ram_percent','ram_total_gb','ram_used_gb','total_disk_gb','used_disk_gb','free_disk_gb','disk_percent','total_subdisk_gb','used_subdisk_gb','free_subdisk_gb','subdisk_percent'])clean[key]=number(payload[key]);for(const key of ['disk_path','subdisk_path'])clean[key]=typeof payload[key]==='string'?payload[key].trim().slice(0,512):'';clean.gpus=payload.gpus.map(g=>{if(!g||typeof g!=='object'||(!Number.isInteger(g.id)&&typeof g.id!=='string'))throw new Error('Invalid GPU');const out={id:g.id,uuid:text(g.uuid),gpu_name:text(g.gpu_name),collection_error:text(g.collection_error),slurm_gres_index:gresIndex(g.slurm_gres_index),processes:[]};for(const k of ['minor_number','vram_total_used_mb','vram_total_mb','vram_process_used_mb','gpu_utilization','vram_utilization'])out[k]=number(g[k]);out.processes=(Array.isArray(g.processes)?g.processes:[]).slice(0,2048).filter(p=>p&&typeof p==='object').map(p=>({username:text(p.username,80),pid:number(p.pid),used_mb:number(p.used_mb),slurm_job_id:text(p.slurm_job_id,128),slurm_job_name:text(p.slurm_job_name,500),slurm_job_ids:(Array.isArray(p.slurm_job_ids)?p.slurm_job_ids:[]).slice(0,50).map(v=>text(v,128))}));return out;});return clean;}
-if(!Array.isArray(payload.sinfo)||!Array.isArray(payload.squeue)||payload.sinfo.length>10000||payload.squeue.length>20000)throw new Error('sinfo and squeue arrays are required');const sinfo=payload.sinfo.map(n=>{if(!n||typeof n!=='object'||!text(n.name||n.hostname,128))throw new Error('Invalid Slurm node');return {name:text(n.name||n.hostname,128),hostname:text(n.hostname||n.name,128),state:text(n.state,100),cpus:number(n.cpus),alloc_cpus:number(n.alloc_cpus),idle_cpus:number(n.idle_cpus),cpus_other:number(n.cpus_other),cpus_state:text(n.cpus_state,100),cpus_total:number(n.cpus_total),cpus_allocated:number(n.cpus_allocated),real_memory:number(n.real_memory),alloc_memory:number(n.alloc_memory),mem_spec_limit:number(n.mem_spec_limit)};});const squeue=payload.squeue.map(j=>{if(!j||typeof j!=='object'||!text(j.job_id,128))throw new Error('Invalid Slurm job');const out={};for(const key of ['job_id','partition','user','name','job_state','time','time_limit','nodes','node_list_or_reason','gpu_index','batch_host','req_node_list','reason','req_cpus','req_mem','req_gpus','alloc_gpus'])out[key]=text(j[key],key==='node_list_or_reason'?4096:500);out.qos=typeof j.qos==='string'?j.qos.trim().slice(0,128):'';out.gpu_allocations=gpuAllocations(j.gpu_allocations);out.req_mem_scope=['total','node','cpu'].includes(j.req_mem_scope)?j.req_mem_scope:'';out.job_id_aliases=(Array.isArray(j.job_id_aliases)?j.job_id_aliases:[]).slice(0,64).map(v=>text(v,128));
+function validateNode(payload) {
+  if (typeof payload.server_name !== 'string' || !payload.server_name.trim() || payload.server_name.length > 128
+    || !Array.isArray(payload.gpus) || payload.gpus.length > 256) throw new Error('server_name and gpus are required');
+  const clean = {server_name: payload.server_name.trim()};
+  for (const key of ['cpu_percent','ram_percent','ram_total_gb','ram_used_gb',
+    'total_disk_gb','used_disk_gb','free_disk_gb','disk_percent',
+    'total_subdisk_gb','used_subdisk_gb','free_subdisk_gb','subdisk_percent']) clean[key] = number(payload[key]);
+  for (const key of ['disk_path','subdisk_path']) {
+    clean[key] = typeof payload[key] === 'string' ? payload[key].trim().slice(0,512) : '';
+  }
+  const ids = new Set(), byGres = new Map();
+  clean.gpus = payload.gpus.map(g => {
+    if (!g || (!Number.isInteger(g.id) && typeof g.id !== 'string')) throw new Error('Invalid GPU');
+    const id = String(g.id).trim();
+    if (!id || ids.has(id)) throw new Error('Missing or duplicate GPU id');
+    ids.add(id);
+    const out = {id:g.id, uuid:text(g.uuid), gpu_name:text(g.gpu_name), collection_error:text(g.collection_error),
+      slurm_gres_index:gresIndex(g.slurm_gres_index)};
+    // Ambiguous scheduler indices invalidate only the mapping, not physical telemetry.
+    const index = out.slurm_gres_index;
+    if (index !== null) {
+      const previous = byGres.get(index);
+      if (previous) previous.slurm_gres_index = out.slurm_gres_index = null;
+      else byGres.set(index, out);
+    }
+    for (const key of ['minor_number','vram_total_used_mb','vram_total_mb','vram_process_used_mb',
+      'gpu_utilization','vram_utilization']) out[key] = number(g[key]);
+    out.processes = (Array.isArray(g.processes) ? g.processes : []).slice(0,2048)
+      .filter(p => p && typeof p === 'object').map(p => ({
+        username:text(p.username,80), pid:number(p.pid), used_mb:number(p.used_mb),
+        slurm_job_id:text(p.slurm_job_id,128), slurm_job_name:text(p.slurm_job_name,500),
+        slurm_job_ids:(Array.isArray(p.slurm_job_ids) ? p.slurm_job_ids : []).slice(0,50).map(v => text(v,128))
+      }));
+    return out;
+  });
+  return clean;
+}
+function validate(payload,type) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('JSON object required');
+  if (type === 'node') return validateNode(payload);
+if(!Array.isArray(payload.sinfo)||!Array.isArray(payload.squeue)||payload.sinfo.length>10000||payload.squeue.length>20000)throw new Error('sinfo and squeue arrays are required');const sinfo=payload.sinfo.map(n=>{if(!n||typeof n!=='object'||!text(n.name||n.hostname,128))throw new Error('Invalid Slurm node');return {name:text(n.name||n.hostname,128),hostname:text(n.hostname||n.name,128),state:text(n.state,100),cpus:number(n.cpus),alloc_cpus:number(n.alloc_cpus),idle_cpus:number(n.idle_cpus),cpus_other:number(n.cpus_other),cpus_state:text(n.cpus_state,100),cpus_total:number(n.cpus_total),cpus_allocated:number(n.cpus_allocated),real_memory:number(n.real_memory),alloc_memory:number(n.alloc_memory),mem_spec_limit:number(n.mem_spec_limit)};});const squeue=payload.squeue.map(j=>{if(!j||typeof j!=='object'||!text(j.job_id,128))throw new Error('Invalid Slurm job');const out={};for(const key of ['job_id','partition','user','name','job_state','time','time_limit','nodes','node_list_or_reason','gpu_index','batch_host','req_node_list','reason','req_cpus','req_mem','req_gpus','alloc_gpus'])out[key]=text(j[key],key==='node_list_or_reason'?4096:500);out.qos=typeof j.qos==='string'?j.qos.trim().slice(0,128):'';out.gpu_allocations=gpuAllocations(j.gpu_allocations, out.alloc_gpus);out.req_mem_scope=['total','node','cpu'].includes(j.req_mem_scope)?j.req_mem_scope:'';out.job_id_aliases=(Array.isArray(j.job_id_aliases)?j.job_id_aliases:[]).slice(0,64).map(v=>text(v,128));
   // The top two uint32 values are Slurm's NO_VAL and INFINITE sentinels.
   if ((out.job_state === 'PD' || out.job_state === 'PENDING')
     && Number.isInteger(j.priority) && j.priority >= 0 && j.priority < 4294967294) {
@@ -124,6 +165,28 @@ function validateCloudNode(payload) {
   return clean;
 }
 async function bodyJSON(request,maxBody=MAX_BODY){if(Number(request.headers.get('Content-Length')||0)>maxBody)throw new RangeError('Payload too large');const reader=request.body?.getReader();if(!reader)throw new Error('Missing body');const chunks=[];let size=0;while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>maxBody){await reader.cancel();throw new RangeError('Payload too large');}chunks.push(value);}const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}return JSON.parse(new TextDecoder().decode(bytes));}
+
+const readRoutes = new Set(['/api/snapshot', '/api/a100/snapshot', '/api/sbatch-rankings', '/api/fun-jobs']);
+
+async function clusterSnapshot(db) {
+  const {results} = await db.prepare(
+    "SELECT key,payload,received_at FROM reports WHERE key='slurm' OR key GLOB 'node:*' ORDER BY key"
+  ).all();
+  const snapshot = {serverTime:Date.now(), slurm:null, nodes:[], history:[]};
+  for (const row of results) {
+    if (row.key.startsWith('node:') && isRetiredNode(row.key.slice(5))) continue;
+    const item = {receivedAt:row.received_at, data:JSON.parse(row.payload)};
+    if (row.key === 'slurm') {
+      delete item.data.fun_jobs;
+      delete item.data.sbatch_rankings;
+      snapshot.slurm = item;
+    } else if (row.key.startsWith('node:') && !isRetiredNode(item.data.server_name)) {
+      snapshot.nodes.push(item);
+    }
+  }
+  return snapshot;
+}
+
 export default {async fetch(request,env,ctx){const url=new URL(request.url);const route=url.pathname;
 if(route==='/api/a100/report'){
 if(request.method!=='POST')return json({error:'method_not_allowed'},405);
@@ -133,13 +196,6 @@ if(!env.DB)return json({error:'storage_unavailable'},503);
 let payload;try{payload=validateA100Report(await bodyJSON(request,A100_MAX_BODY));}catch(error){return json({error:error instanceof RangeError?'payload_too_large':'invalid_payload'},error instanceof RangeError?413:400);}
 const now=Date.now();
 try{await env.DB.prepare('INSERT INTO reports (key,payload,received_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload,received_at=excluded.received_at').bind(A100_KEY,JSON.stringify(payload),now).run();return json({ok:true,received_at:new Date(now).toISOString()});}catch(error){return storageFailure(error);}}
-if(route==='/api/a100/snapshot'){
-if(request.method!=='GET')return json({error:'method_not_allowed'},405);
-// Share the configured dashboard read policy; ingestion always uses its own token.
-const mode=env.SNAPSHOT_AUTH_MODE||'sites';
-if(mode!=='public'&&mode!=='sites')return json({error:'access_not_configured'},503);
-if(mode==='sites'&&!request.headers.get('oai-authenticated-user-id'))return json({error:'sign_in_required'},401);
-try{const reports=await env.DB.prepare('SELECT payload,received_at FROM reports WHERE key=?').bind(A100_KEY).all();return json({...a100Snapshot(reports.results[0]),reporting_enabled:a100ReportingEnabled(env)});}catch(error){return storageFailure(error);}}
 if(route==='/api/report/node'||route==='/api/report/slurm'||route==='/api/report/cloud-gpu'){
 if(request.method!=='POST')return json({error:'method_not_allowed'},405);
 if(!await authorized(request,env.STATUS_REPORT_TOKEN))return json({error:'unauthorized'},401);
@@ -150,26 +206,23 @@ const serialized=JSON.stringify(payload);if(new TextEncoder().encode(serialized)
 const now=Date.now(),key=type==='node'?`node:${payload.server_name}`:'slurm';
 // Only latest reports are needed by the dashboard. Existing history is retained without querying it.
 try{await env.DB.prepare('INSERT INTO reports (key,payload,received_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload,received_at=excluded.received_at').bind(key,serialized,now).run();return json({ok:true,received_at:now,...(type==='slurm'?{accounting_status:'not_enabled'}:{})});}catch(error){console.error('report storage failed',error.message);return storageFailure(error);}}
-if(route==='/api/sbatch-rankings'){
-if(request.method!=='GET')return json({error:'method_not_allowed'},405);
-const mode=env.SNAPSHOT_AUTH_MODE||'sites';
-if(mode!=='public'&&mode!=='sites')return json({error:'access_not_configured'},503);
-if(mode==='sites'&&!request.headers.get('oai-authenticated-user-id'))return json({error:'sign_in_required'},401);
-try{const reports=await env.DB.prepare('SELECT payload,received_at FROM reports WHERE key=?').bind('slurm').all();return json(sbatchRankingsSnapshot(reports.results[0]));}catch(error){return storageFailure(error);}}
-if(route==='/api/fun-jobs'){
-if(request.method!=='GET')return json({error:'method_not_allowed'},405);
-const mode=env.SNAPSHOT_AUTH_MODE||'sites';
-if(mode!=='public'&&mode!=='sites')return json({error:'access_not_configured'},503);
-if(mode==='sites'&&!request.headers.get('oai-authenticated-user-id'))return json({error:'sign_in_required'},401);
-try{const reports=await env.DB.prepare('SELECT payload,received_at FROM reports WHERE key=?').bind('slurm').all();return json(funJobsSnapshot(reports.results[0]));}catch(error){return storageFailure(error);}}
-if(route==='/api/snapshot'){
-if(request.method!=='GET')return json({error:'method_not_allowed'},405);
-// Public read access is explicit; collection endpoints always require their separate token.
-const mode=env.SNAPSHOT_AUTH_MODE||'sites';
-if(mode!=='public'&&mode!=='sites')return json({error:'access_not_configured'},503);
-// Only the Sites deployment has a trusted dispatch gateway that supplies this identity.
-if(mode==='sites'&&!request.headers.get('oai-authenticated-user-id'))return json({error:'sign_in_required'},401);
-try{const reports=await env.DB.prepare('SELECT key,payload,received_at FROM reports ORDER BY key').all();const data={serverTime:Date.now(),slurm:null,nodes:[],history:[]};for(const row of reports.results){if(row.key!=='slurm'&&!row.key.startsWith('node:'))continue;if(row.key.startsWith('node:')&&isRetiredNode(row.key.slice(5)))continue;const item={receivedAt:row.received_at,data:JSON.parse(row.payload)};if(row.key==='slurm'){delete item.data.fun_jobs;delete item.data.sbatch_rankings;data.slurm=item;}else if(row.key.startsWith('node:')&&!isRetiredNode(item.data.server_name))data.nodes.push(item);}return json(data);}catch(error){console.error('snapshot unavailable',error.message);return storageFailure(error);}}
+if (readRoutes.has(route)) {
+  if (request.method !== 'GET') return json({error:'method_not_allowed'}, 405);
+  // Only Sites has a trusted gateway supplying this identity. Public reads are opt-in.
+  const mode = env.SNAPSHOT_AUTH_MODE || 'sites';
+  if (mode !== 'public' && mode !== 'sites') return json({error:'access_not_configured'}, 503);
+  if (mode === 'sites' && !request.headers.get('oai-authenticated-user-id')) return json({error:'sign_in_required'}, 401);
+  try {
+    if (route === '/api/snapshot') return json(await clusterSnapshot(env.DB));
+    const a100 = route === '/api/a100/snapshot';
+    const {results} = await env.DB.prepare('SELECT payload,received_at FROM reports WHERE key=?')
+      .bind(a100 ? A100_KEY : 'slurm').all();
+    if (a100) return json({...a100Snapshot(results[0]), reporting_enabled:a100ReportingEnabled(env)});
+    return json(route === '/api/sbatch-rankings' ? sbatchRankingsSnapshot(results[0]) : funJobsSnapshot(results[0]));
+  } catch (error) {
+    return storageFailure(error);
+  }
+}
 if(route.startsWith('/api/'))return json({error:'not_found'},404);
 if(request.method!=='GET'&&request.method!=='HEAD')return new Response('Method not allowed',{status:405});
 const asset=ASSETS[route==='/'?'/index.html':route==='/a100'||route==='/a100/'?'/a100.html':route];if(!asset)return new Response('Not found',{status:404});return new Response(request.method==='HEAD'?null:asset.body,{headers:{'Content-Type':asset.type,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/packages/pretendard/dist/web/variable/woff2-dynamic-subset/; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com"}});

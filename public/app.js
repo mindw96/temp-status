@@ -169,11 +169,11 @@ function jobsForFilterCounts() {
   const group = researchGroups.find(({name}) => name === state.group);
   return currentJobs().filter(job => (!state.user || job.user === state.user) && jobMatchesServer(job, state.server)
     && (!state.group || group?.members.includes(job.user))
-    && [job.name, job.user, displayUserName(job.user), job.id, job.target, jobIsPending(job) ? requestedNodeList(job) : displayNodeList(job.target), jobIsPending(job) ? displayNodeList(requestedNodeList(job)) : '']
-      .some(value => String(value ?? '').toLowerCase().includes(q)));
+    && (!q || [job.name, job.user, displayUserName(job.user), job.id, job.target, jobIsPending(job) ? requestedNodeList(job) : displayNodeList(job.target), jobIsPending(job) ? displayNodeList(requestedNodeList(job)) : '']
+      .some(value => String(value ?? '').toLowerCase().includes(q))));
 }
-function filteredJobs() {
-  const rows = jobsForFilterCounts().filter(job => state.jobState === 'all' || job.state === state.jobState);
+function filteredJobs(all = jobsForFilterCounts()) {
+  const rows = all.filter(job => state.jobState === 'all' || job.state === state.jobState);
   if (!jobSort.key) return rows;
   const direction = jobSort.direction === 'asc' ? 1 : -1;
   // Sort the filtered copy before pagination; never reorder collector data.
@@ -214,9 +214,9 @@ function resetJobPage() {if (typeof liveState !== 'undefined') liveState.page = 
 function resetJobFilters() {
   Object.assign(state, {jobState: 'all', search: '', user: '', server: '', group: ''});
   $('#job-search').value = '';
-  resetJobPage(); render();
+  resetJobPage(); renderJobs();
 }
-function renderJobs(){renderJobFilters();renderJobSort();const all=jobsForFilterCounts(),rows=filteredJobs();$('#job-count').textContent=all.length;$('#total-jobs').textContent=all.length;$('#running-jobs').textContent=all.filter(j=>j.state==='RUNNING').length;$('#pending-jobs').textContent=all.filter(j=>j.state==='PENDING').length;$('#job-rows').innerHTML=rows.length?rows.map(j=>`<tr><td class="mono">${j.id}</td><td class="job-name-cell"><button class="job-name" data-job="${j.id}" title="${esc(j.name)}">${esc(j.name)}</button></td><td><span class="job-user">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">—</td><td class="mono">${j.gpus}</td><td class="job-target-cell ${j.state==='PENDING'?'pending-reason':'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${j.id}" aria-label="Job ${j.id} details">${icon('arrow')}</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty-state">No matching jobs. Try another search or filter.</td></tr>';$('#result-count').textContent=`Showing ${rows.length} of ${all.length} jobs`;document.querySelectorAll('.jobs-tabs [data-state]').forEach(b=>{b.classList.toggle('active',b.dataset.state===state.jobState);b.setAttribute('aria-pressed',String(b.dataset.state===state.jobState));});}
+function renderJobs(){renderJobFilters();renderJobSort();const all=jobsForFilterCounts(),rows=filteredJobs(all);$('#job-count').textContent=all.length;$('#total-jobs').textContent=all.length;$('#running-jobs').textContent=all.filter(j=>j.state==='RUNNING').length;$('#pending-jobs').textContent=all.filter(j=>j.state==='PENDING').length;$('#job-rows').innerHTML=rows.length?rows.map(j=>`<tr><td class="mono">${j.id}</td><td class="job-name-cell"><button class="job-name" data-job="${j.id}" title="${esc(j.name)}">${esc(j.name)}</button></td><td><span class="job-user">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">—</td><td class="mono">${j.gpus}</td><td class="job-target-cell ${j.state==='PENDING'?'pending-reason':'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${j.id}" aria-label="Job ${j.id} details">${icon('arrow')}</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty-state">No matching jobs. Try another search or filter.</td></tr>';$('#result-count').textContent=`Showing ${rows.length} of ${all.length} jobs`;document.querySelectorAll('.jobs-tabs [data-state]').forEach(b=>{b.classList.toggle('active',b.dataset.state===state.jobState);b.setAttribute('aria-pressed',String(b.dataset.state===state.jobState));});return rows;}
 function render(){renderNodes();renderJobs();}
 function openDialog(html,eyebrow,view='',detailId=''){$('#dialog-content').innerHTML=html;$('#dialog-eyebrow').textContent=eyebrow;const dialog=$('#detail-dialog');dialog.dataset.view=view;dialog.dataset.detailId=detailId;window.dashboardMotion.openDialog(dialog);dialog.scrollTop=0;}
 function showGroups(){
@@ -262,8 +262,8 @@ if (document.modelContext?.registerTool) {
             || !['', '@unassigned', state.server, ...jobFilterServers()].includes(input.server)))) throw new Error('Unsupported filter.');
         Object.assign(state, input); resetJobPage();
         $('#job-search').value = state.search;
-        render();
-        return {isSample: typeof liveState === 'undefined' || liveState.mode === 'demo', filters: {...state}, metrics: getMetrics(), visibleJobIds: filteredJobs().map(job => job.id)};
+        const rows = renderJobs();
+        return {isSample: typeof liveState === 'undefined' || liveState.mode === 'demo', filters: {...state}, metrics: getMetrics(), visibleJobIds: rows.map(job => job.id)};
       }
     }, {signal: lifecycle.signal})).catch(() => {});
   } catch {}

@@ -144,6 +144,8 @@ const original = [
   job(7, 'alice', '(null)', 'CONFIGURING'), job(8, 'carol', 'ubuntu')
 ];
 report(original);
+let nodeRenders = 0;
+context.window.dashboardMotion.captureMeters = () => {nodeRenders++;};
 assert.deepEqual(plain(evaluate('jobFilterServers()')), ['devbox', 'server2', 'ubuntu', 'server4']);
 assert.match(element('#job-user-filter').innerHTML, /value="alice"/);
 assert.match(element('#job-server-filter').innerHTML, /value="@unassigned"/);
@@ -165,9 +167,12 @@ assert.equal(tools.get('filter_cluster_dashboard').inputSchema.properties.partit
 assert.throws(() => apply({server: 'server20'}), /Unsupported filter/);
 assert.throws(() => apply({user: 123}), /Unsupported filter/);
 
+element('#reset-job-filters').dispatch('click');
+assert.equal(nodeRenders, 0, 'Filtering and resetting jobs must not rebuild GPU cards');
+delete context.window.dashboardMotion.captureMeters;
+
 // Pending jobs are associated only with explicitly requested nodes. A reason,
 // apparent target, batch host, or shared partition is not a server assignment.
-element('#reset-job-filters').dispatch('click');
 const pendingQueue = [
   job(101, 'alice', '(Resources)', 'PENDING', {req_node_list: 'devbox,server2', batch_host: 'ubuntu', priority: 12345}),
   job(102, 'alice', '(Priority)', 'PD', {req_node_list: 'server[2,4]', priority: 0}),

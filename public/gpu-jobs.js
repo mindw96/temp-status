@@ -1,11 +1,14 @@
 'use strict';
 
+const processStates = new Set(['RUNNING', 'COMPLETING', 'SUSPENDED', 'CONFIGURING', 'R', 'CG', 'S', 'CF']);
+const allocationStates = new Set([...processStates, 'STAGE_OUT', 'SO']);
+const canHoldGpuAllocation = job => allocationStates.has(job?.state);
+
 // GRES indices come from Slurm; each node collector maps them to NVIDIA device
 // minors. Never equate the displayed NVML index with the scheduler's index.
 function resolveAllocatedGpuJobs(node, gresIndex, jobs) {
   if (typeof node !== 'string' || !Number.isInteger(gresIndex) || gresIndex < 0 || gresIndex > 255) return [];
-  const active = new Set(['RUNNING', 'COMPLETING', 'SUSPENDED', 'CONFIGURING', 'STAGE_OUT', 'R', 'CG', 'S', 'CF', 'SO']);
-  return (Array.isArray(jobs) ? jobs : []).filter(job => job && active.has(job.state)
+  return (Array.isArray(jobs) ? jobs : []).filter(job => canHoldGpuAllocation(job)
     && Array.isArray(job.raw?.gpu_allocations)
     && job.raw.gpu_allocations.some(allocation => allocation?.node === node
       && Array.isArray(allocation.gres_indices) && allocation.gres_indices.includes(gresIndex)))
@@ -17,9 +20,8 @@ function resolveAllocatedGpuJobs(node, gresIndex, jobs) {
 // are not sufficient evidence of a Slurm allocation.
 function resolveGpuJobs(processes, jobs) {
   const isId = value => typeof value === 'string' && value.length > 0;
-  const activeStates = new Set(['RUNNING', 'COMPLETING', 'SUSPENDED', 'CONFIGURING', 'R', 'CG', 'S', 'CF']);
   const activeJobs = (Array.isArray(jobs) ? jobs : []).filter(job =>
-    job && isId(job.id) && activeStates.has(job.state)
+    job && isId(job.id) && processStates.has(job.state)
   );
   const groups = new Map();
 

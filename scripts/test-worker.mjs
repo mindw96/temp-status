@@ -16,7 +16,12 @@ const call=(path,method='GET',body,headers={})=>worker.fetch(new Request('https:
 const reportHeaders={'X-Status-Token':env.STATUS_REPORT_TOKEN};
 const directCloudflare=await worker.fetch(new Request('https://local.test/api/snapshot',{headers:{'oai-authenticated-user-id':'forged-client-header'}}),{...env,SNAPSHOT_AUTH_MODE:'unconfigured'},{});
 assert.equal(directCloudflare.status,503);assert.equal((await directCloudflare.json()).error,'access_not_configured');
-assert.equal((await call('/api/snapshot')).status,401);
+for (const route of ['/api/snapshot','/api/a100/snapshot','/api/sbatch-rankings','/api/fun-jobs']) {
+  assert.equal((await call(route)).status,401);
+  assert.equal((await call(route,'POST')).status,405);
+  const request = new Request('https://local.test' + route);
+  assert.equal((await worker.fetch(request,{...env,SNAPSHOT_AUTH_MODE:'public'},{})).status,200);
+}
 assert.equal((await call('/api/report/node','POST',{server_name:'test',gpus:[]})).status,401);
 assert.equal((await call('/api/report/node','POST',{},reportHeaders)).status,400);
 assert.equal((await call('/api/report/slurm','POST',{squeue:[]},reportHeaders)).status,400);
@@ -81,6 +86,25 @@ assert.equal(storedProcesses[3].slurm_job_name,'');
 assert.deepEqual(snapshot.nodes[0].data.gpus.map(g=>[g.id,g.slurm_gres_index]),[[0,2],[1,0]]);
 assert.deepEqual(snapshot.slurm.data.squeue[0].gpu_allocations,[{node:'unit-node',gres_indices:[2,0]}]);
 assert.ok(snapshot.slurm.data.squeue.slice(1).every(job=>job.gpu_allocations===null));
+// Never replace the last good node with duplicate physical IDs or map two
+// cards to the same allocation. Unmapped devices (including NDMI) may coexist.
+for (const duplicate of [0, '0']) {
+  assert.equal((await call('/api/report/node', 'POST',
+    {...node, gpus: [{id:0}, {id:duplicate}]}, reportHeaders)).status, 400);
+}
+const readHeaders = {'oai-authenticated-user-id':'test'};
+const readMain = async () => (await call('/api/snapshot','GET',null,readHeaders)).json();
+// Unrelated reports must stay in SQLite, not cross into JS on each main poll.
+DB.raw.prepare('INSERT INTO reports (key,payload,received_at) VALUES (?,?,?)')
+  .run('a100:cluster', JSON.stringify({jobs:[]}), Date.now());
+assert.deepEqual((await readMain()).nodes, snapshot.nodes);
+assert.deepEqual(DB.raw.prepare(queries.at(-1)).all().map(row=>row.key), ['node:unit-node','slurm']);
+const repeated = [null, null, 0, 1, 0, 0, 2];
+assert.equal((await call('/api/report/node','POST',
+  {...node, gpus: repeated.map((slurm_gres_index,id)=>({id, slurm_gres_index, gpu_utilization: 17}))},reportHeaders)).status,200);
+const observed = (await readMain()).nodes[0].data.gpus;
+assert.deepEqual(observed.map(g=>g.slurm_gres_index), [null,null,null,1,null,null,2]);
+assert.ok(observed.every(g=>g.gpu_utilization===17));
 const indexValues=[0,255,undefined,null,'0',true,{},[],NaN,Infinity,-1,256,1.5];
 assert.equal((await call('/api/report/node','POST',{...node,gpus:indexValues.map((value,id)=>({id,slurm_gres_index:value,processes:[]}))},reportHeaders)).status,200);
 snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();
@@ -108,6 +132,11 @@ const allocationCases=[
 assert.equal((await call('/api/report/slurm','POST',{sinfo:[],squeue:allocationCases.map(([job_id,gpu_allocations])=>({job_id,gpu_allocations}))},reportHeaders)).status,200);
 snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();
 for(const [index,[name,,expected]] of allocationCases.entries())assert.deepEqual(snapshot.slurm.data.squeue[index].gpu_allocations,expected,name);
+const split = [{node:'a',gres_indices:[0]}, {node:'b',gres_indices:[0]}];
+const counts = [[2, split, split], ['2', [split[0]], null], ['1', split, null], ['1', [], null], ['0', [], []]];
+const squeue = counts.map(([alloc_gpus, gpu_allocations],i)=>({job_id:String(i+1),alloc_gpus,gpu_allocations}));
+assert.equal((await call('/api/report/slurm','POST',{sinfo:[],squeue},reportHeaders)).status,200);
+assert.deepEqual((await readMain()).slurm.data.squeue.map(j=>j.gpu_allocations), counts.map(c=>c[2]));
 const priorityCases=[
   ['PD',1549,1549],['PENDING',0,0],['PENDING',4294967293,4294967293],['RUNNING',1549,undefined],
   ...[undefined,null,'1549',true,{},-1,1.5,4294967294,4294967295,4294967296].map(value=>['PENDING',value,undefined]),
