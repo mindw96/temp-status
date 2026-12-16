@@ -1,0 +1,205 @@
+/* Both pages keep one set of controls, live data and keyboard focus. */
+:root:not([data-design-version="classic"]) .classic-only,
+:root[data-design-version="classic"] .modern-title { display: none }
+.heading-controls { flex-wrap: wrap }
+@media (min-width: 741px) and (max-width: 1280px) {
+  .heading-controls { gap: 8px }
+  .heading-controls .header-action { padding-inline: 11px; gap: 6px }
+}
+@media (max-width: 900px) {
+  .heading-controls .snapshot { flex-basis: 100% }
+}
+@media (max-width: 680px) {
+  .page-heading .heading-controls { display: grid; grid-template-columns: repeat(3, 1fr) }
+  .a100-page .page-heading .heading-controls { grid-template-columns: repeat(2, 1fr) }
+  .heading-controls .snapshot { grid-column: 1/-1 }
+}
+@media (max-width: 359px) {
+  .page-heading .heading-controls { grid-template-columns: repeat(2, 1fr) }
+}
+
+/* Original UNIST NLP Lab palette, translucent surfaces and centered masthead.
+   Shared glass, badge and section styles come from design-system.css. */
+:root[data-design-version="classic"] {
+  --font: 'Pretendard Variable', -apple-system, 'Noto Sans', 'Noto Sans KR', sans-serif;
+  --server-surface: transparent;
+  --server-surface-hover: var(--table-row-hover);
+  --canvas:
+    radial-gradient(ellipse 900px 600px at 10% 20%, rgba(0,122,255,.12), transparent 70%),
+    radial-gradient(ellipse 700px 500px at 90% 10%, rgba(191,90,242,.10), transparent 70%),
+    radial-gradient(ellipse 800px 600px at 80% 85%, rgba(48,209,88,.09), transparent 70%),
+    radial-gradient(ellipse 600px 400px at 20% 80%, rgba(255,159,10,.08), transparent 70%),
+    linear-gradient(135deg, #f0f5ff, #faf0ff 35%, #f0fff5 70%, #fffbf0);
+  &[data-theme="dark"] {
+    --canvas:
+      radial-gradient(ellipse 900px 600px at 10% 20%, rgba(0,90,220,.10), transparent 70%),
+      radial-gradient(ellipse 700px 500px at 90% 10%, rgba(140,50,200,.09), transparent 70%),
+      radial-gradient(ellipse 800px 600px at 80% 85%, rgba(20,160,70,.07), transparent 70%),
+      linear-gradient(135deg, #0c0e1c, #10111e 40%, #0d0f1b 70%, #0c0d1a);
+  }
+  body { min-height: 100vh; background: var(--canvas) fixed; font-size: 17px }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: .4;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+  }
+  main { position: relative; max-width: 1440px; padding: 18px 24px 28px }
+  .page-heading { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; margin-bottom: 44px }
+  .heading-controls { grid-row: 1; justify-content: flex-end }
+  .header-action { min-height: 39px; padding-block: 8px }
+  .page-title-group { text-align: center }
+  .header-badge { font-size: 13px }
+  .page-heading h1 { font-size: clamp(29px, 5vw + 1px, 45px); line-height: 1.1; letter-spacing: -.025em }
+  .classic-title span {
+    background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
+  .section-label h2, .a100-section-heading h2 { font-size: 19px }
+  .pill { font-size: 12px }
+  .node-grid { gap: 16px }
+  .nodes-section { margin-bottom: 36px }
+
+  /* Name and Slurm state, then address and report age. */
+  .live-node { --inset: 20px }
+  .node-summary {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto auto;
+    align-items: center;
+    gap: 2px 8px;
+    padding: var(--inset) var(--inset) 0;
+  }
+  .node-header, .node-heading, .node-status-line { display: contents }
+  .node-title { grid-area: 1/1 }
+  .node-name, .node-slurm-state { font-size: 16px; font-weight: 600 }
+  .node-slurm-state { grid-area: 1/2/2/-1; justify-self: end; color: var(--text-secondary) }
+  .node-address { grid-area: 2/1; margin: 0; font-size: 13px; color: var(--text-tertiary) }
+  .node-connection { grid-area: 2/2; justify-self: end; font-size: 12px }
+  .node-status-dot { width: 8px; height: 8px }
+  .node-age { grid-area: 2/3; font-size: 12px; color: var(--text-tertiary) }
+  .node-no-gpu { grid-row: 3; grid-column: 1/-1; margin-top: 10px }
+  .resource-metrics { grid-area: 4/1/5/-1; gap: 12px; margin-top: 10px }
+  .node-summary .node-storage {
+    grid-area: 5/1/6/-1; gap: 12px; margin: 10px 0; padding: 0 0 14px;
+    border: 0; border-bottom: 1px solid var(--divider);
+  }
+  .resource-line .metric-label, .resource-line .metric-value, .storage-row { font-size: 13px }
+  .storage-label, .node-usage { font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em }
+  .storage-path { text-transform: none; letter-spacing: 0 }
+  .node-usage { grid-area: 6/1; color: var(--text-secondary); white-space: nowrap }
+  .node-usage strong { margin-left: 6px; font-size: 13px; color: var(--metric-calm) }
+  .node-model-badge { grid-area: 6/2/7/-1; max-width: 100%; background: none; font-size: 12px; padding: 0 }
+  .node-summary:last-child { padding-bottom: 16px }
+
+  /* Original continuous 140° → 0° hue ramp for the Classic meters. */
+  .allocation-meter, .storage-meter { display: block; margin-top: 5px }
+  .allocation-meter, .storage-meter, .gpu-job-row .gpu-meter, .a100-meter {
+    height: 5px; border-radius: 100px; overflow: hidden; background: var(--meter-track);
+  }
+  :is(.allocation-meter, .storage-meter, .gpu-job-row .gpu-meter) > span {
+    --h: calc(140 - 1.4 * var(--usage-pct));
+    display: block; height: 100%; border-radius: inherit;
+    background: linear-gradient(90deg, hsl(var(--h) 85% 45%), hsl(var(--h) 85% 50%));
+  }
+  .gpu-jobs-summary { padding: 0 var(--inset) var(--inset); border: 0; container-type: inline-size }
+  .gpu-jobs-caption { margin: 8px 0 0 }
+  .live-node .gpu-job-row.gpu-block, .a100-gpu {
+    background: var(--gpu-block-bg); border: 1px solid var(--gpu-block-border);
+    box-shadow: inset 0 1px 0 var(--glass-inset), 0 4px 12px rgba(0,0,0,.05);
+    padding: 10px 12px 7px; margin-top: 8px;
+  }
+  .gpu-job-index { font-size: 13px; font-weight: 600 }
+  .gpu-job-user { font-size: 14px; font-weight: 500; color: var(--link) }
+  .gpu-job-name, .gpu-job-id { font-size: 13px; font-weight: 500; color: var(--link) }
+  .gpu-job-placeholder { display: none }
+  .gpu-metrics { row-gap: 4px; grid-template-columns: 38px minmax(0,1fr) 42px }
+  .gpu-metric-label { font-weight: 500; letter-spacing: .05em }
+  .gpu-metric strong { font-weight: 600 }
+
+  /* One shared job button spans the header and job line. Multiple jobs
+     retain their own links in a stack, with one set of meters per GPU. */
+  @supports (grid-template-rows: subgrid) {
+    .gpu-job-row:has(> .gpu-job-items > :only-child:is(.gpu-job-link, .gpu-job-unlinked)) {
+      display: grid;
+      grid-template-columns: auto auto minmax(0,1fr) auto;
+      grid-template-rows: auto auto auto auto;
+      column-gap: 6px;
+      align-items: center;
+      .gpu-job-items, .gpu-job-items > :only-child {
+        grid-area: 1/1/-1/-1;
+        display: grid;
+        grid-template-columns: subgrid;
+        grid-template-rows: subgrid;
+        gap: inherit;
+        align-items: center;
+      }
+      .gpu-card-header, .gpu-job-meta, .gpu-card-tags, .gpu-metrics { display: contents }
+      .gpu-job-separator { display: none }
+      .gpu-job-index { grid-area: 1/1; margin: 0 }
+      .gpu-memory {
+        grid-area: 1/2; min-height: 0; padding: 2px 4px; border-radius: 6px;
+        background: rgba(128,128,128,.12); font-size: 12px; pointer-events: none;
+      }
+      .gpu-memory:empty { display: none }
+      .gpu-job-user, .gpu-job-status { grid-area: 1/3/2/-1; text-align: right; white-space: normal; word-break: keep-all; overflow-wrap: anywhere }
+      .gpu-job-vacant .gpu-card-header:not(:has(.gpu-job-status))::after {
+        content: "—"; grid-area: 1/3/2/-1; text-align: right; color: var(--text-tertiary);
+      }
+      .gpu-metric {
+        grid-column: 1/-1; display: grid; align-items: center; gap: 6px;
+        grid-template-columns: 38px minmax(0,1fr) 42px; pointer-events: none;
+      }
+      .gpu-metric:first-child { grid-row: 3; margin-top: 4px }
+      .gpu-metric:nth-child(2) { grid-row: 2; margin-top: 8px }
+      .gpu-job-id { grid-area: 4/1; width: max-content; max-width: 85px; margin-top: 4px }
+      .gpu-job-name { grid-area: 4/2/5/-1; margin-top: 4px }
+      .gpu-job-name::before { content: "· "; color: var(--text-tertiary) }
+      .gpu-card-header:has(.gpu-pool-badge) + .gpu-job-name { grid-column-end: -2 }
+      .gpu-pool-badge { grid-area: 4/4; margin-top: 4px; font-size: 11px }
+      [data-unidentified] .gpu-job-id { display: none }
+      [data-unidentified] .gpu-job-name { grid-column-start: 1; color: var(--text-tertiary) }
+      [data-unidentified] .gpu-job-name::before { content: none }
+
+      /* Keep the owner and array job ID legible in portrait's four columns. */
+      @container (max-width: 270px) {
+        grid-template-rows: repeat(5, auto);
+        .gpu-job-user, .gpu-job-status { grid-column-start: 2; font-size: 13px }
+        .gpu-memory { grid-area: 2/1/3/4; justify-self: start; margin-top: 4px }
+        .gpu-pool-badge { grid-area: 2/4 }
+        .gpu-metric:first-child { grid-row: 4 }
+        .gpu-metric:nth-child(2) { grid-row: 3 }
+        .gpu-job-id, .gpu-job-name { grid-row: 5 }
+        .gpu-card-header:has(.gpu-pool-badge) + .gpu-job-name { grid-column-end: -1 }
+      }
+    }
+  }
+  .jobs-tabs button, .job-filter select, .search input { font-size: 13px }
+  .jobs-table thead th { padding-block: 11px; font-size: 12px; letter-spacing: .06em }
+  .jobs-table tbody td { padding-block: 11px }
+  .jobs-table .job-name, .a100-job-name { color: var(--link); font-weight: 500 }
+  .a100-summary-card, .a100-job-card {
+    background: var(--glass-bg);
+    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+  }
+  .a100-gpu { margin: 0 }
+  @media (min-width: 1024px) and (max-width: 1279px) {
+    main { padding-inline: 16px }
+    .node-grid { gap: 12px }
+    .live-node { --inset: 12px }
+    .live-node .gpu-job-row.gpu-block { padding-inline: 8px }
+    .storage-row, .storage-label { font-size: 11px }
+  }
+  @media (max-width: 767px) {
+    main { padding: 12px }
+    .page-heading { margin-bottom: 26px; gap: 22px }
+    .node-grid { grid-template-columns: 1fr }
+    .live-node { --inset: 16px }
+  }
+  @media (prefers-reduced-motion: reduce) { .header-badge::before { animation: none } }
+  @media (forced-colors: active) { .classic-title span { color: CanvasText } }
+}

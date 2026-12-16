@@ -8,7 +8,7 @@ const page = await readFile(new URL('../public/index.html', import.meta.url), 'u
 assert.doesNotMatch(page, /class="sample-note"|class="node-key"|id="sample-details"|Slurm snapshot/);
 assert.equal([...page.matchAll(/id="retry-live"/g)].length, 1);
 assert.doesNotMatch(page, /id="nodes-title"|id="node-count"|Cluster overview/);
-assert.match(page, /id="page-title">NLP Lab\. Server Status<\/h1>/);
+assert.match(page, /id="page-title"><span class="modern-title">NLP Lab\. Server Status<\/span>/);
 assert.match(page, /class="heading-controls"><span class="snapshot">[\s\S]*?id="retry-live"[^>]*><svg[^>]*class="refresh-icon"[\s\S]*?<span class="refresh-label">Refresh Now<\/span><\/button><button[^>]*id="theme-toggle"/);
 const flush = async () => {for (let i = 0; i < 12; i++) await Promise.resolve();};
 
@@ -680,7 +680,12 @@ assert.equal(rowText('CPU'), 'CPU 4 / 64');
 assert.equal(rowText('RAM'), 'RAM 78 / 500 GiB');
 assert.match(resourceRow('CPU'), /60 allocated · 4 free · 64 total · Slurm/);
 assert.match(resourceRow('RAM'), /422 GiB allocated · 78 GiB free · 500 GiB total · Slurm/);
-for (const label of ['CPU', 'RAM']) assert.doesNotMatch(resourceRow(label), /class="meter|role="meter"|width:[\d.]+%/);
+// Only Classic adds bars. The numbers above remain free / total in both designs.
+for (const [label, usage] of [['CPU', 93.75], ['RAM', 84.4]]) {
+  const row = resourceRow(label);
+  assert.match(row, /class="classic-only allocation-meter" role="meter"/);
+  assert.equal(Number(row.match(/aria-valuenow="([^"]+)"/)[1]), usage);
+}
 assert.doesNotMatch(rowText('CPU'), /1%/);
 assert.doesNotMatch(rowText('RAM'), /2%/);
 
@@ -753,4 +758,4 @@ for (const [value, expected] of [[0, '0%'], [45, '45%'], [100, '100%'], [null, '
   assert.doesNotMatch(markup, /class="meter|width:[\d.]+%/);
 }
 
-console.log('PASS: relocated refresh control and error-only connection status, hidden startup/pause, abort and visibility resume, 30-second cadence, 5-second manual cooldown, quota/error backoff and recovery, incomplete snapshot retention/30-second recovery/expiry/empty-queue handling, retained stale data, 3-minute freshness, independent server reporting and Slurm states/unknowns/compound flags, disk availability/reserves/units/missing/zero/stale handling, card/detail metric bounds/zero/stale/error handling, and text-only Slurm CPU/RAM free/total capacity/idle/reserves/invalid/state/freshness handling.');
+console.log('PASS: relocated refresh control and error-only connection status, hidden startup/pause, abort and visibility resume, 30-second cadence, 5-second manual cooldown, quota/error backoff and recovery, incomplete snapshot retention/30-second recovery/expiry/empty-queue handling, retained stale data, 3-minute freshness, independent server reporting and Slurm states/unknowns/compound flags, disk availability/reserves/units/missing/zero/stale handling, card/detail metric bounds/zero/stale/error handling, and Classic bars alongside Slurm CPU/RAM free/total capacity/idle/reserves/invalid/state/freshness handling.');

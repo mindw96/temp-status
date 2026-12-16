@@ -192,7 +192,7 @@ function gpuJobsMarkup(n, g, compactCard = false) {
     const side = badge ? `<span class="gpu-card-tags">${badge}${position === 0 ? index : ''}</span>` : position === 0 ? index : '';
     const meta = `<span class="gpu-job-meta"><span class="gpu-job-id">${record.jobId ? esc(record.jobId) : 'Job ID unavailable'}</span><span class="gpu-job-separator" aria-hidden="true">-</span><span class="gpu-job-user" title="${source} · User: ${esc(user)}">${esc(userLabel)}</span></span>`;
     const content = `${compactCard ? `<span class="gpu-card-header">${meta}${side}</span>` : meta}<span class="gpu-job-name">${esc(record.name || 'Name unavailable')}</span>`;
-    return record.job ? `<button class="gpu-job-link" data-job="${esc(record.job.id)}" data-source="${record.allocated ? 'allocation' : 'process'}" title="${source} · Job ${esc(record.jobId)} · ${esc(user)} · ${esc(record.name)}" aria-label="${source} · Job ${esc(record.jobId)}: ${esc(record.name)} by ${esc(user)}${badge ? `, ${esc(pool.title)}` : ''}, details">${content}</button>` : `<div class="gpu-job-unlinked" title="${esc(record.name || 'No matching Slurm job information')}">${content}</div>`;
+    return record.job ? `<button class="gpu-job-link" data-job="${esc(record.job.id)}" data-source="${record.allocated ? 'allocation' : 'process'}" title="${source} · Job ${esc(record.jobId)} · ${esc(user)} · ${esc(record.name)}" aria-label="${source} · Job ${esc(record.jobId)}: ${esc(record.name)} by ${esc(user)}${badge ? `, ${esc(pool.title)}` : ''}, details">${content}</button>` : `<div class="gpu-job-unlinked"${record.jobId ? '' : ' data-unidentified'} title="${esc(record.name || 'No matching Slurm job information')}">${content}</div>`;
   }).join('');
 }
 function cloudProcessesMarkup(n, g) {
@@ -242,7 +242,9 @@ function allocationDescription(n, key) {
 function allocationMarkup(n, key) {
   const resource = n.slurmResources[key], status = allocationStatus(n, resource), unit = key === 'ram' ? ' GiB' : '';
   const value = status || `${compactGiB(resource.free)}<span class="allocation-total"> / ${compactGiB(resource.total)}${unit}</span>`;
-  return `<div class="resource-row" title="${esc(allocationDescription(n, key))}"><div class="resource-line"><span class="metric-label">${key.toUpperCase()}</span><strong class="metric-value">${value}</strong></div></div>`;
+  const usage = status ? null : resource.allocated * 100 / resource.total;
+  const bar = usageMeterMarkup(`${key.toUpperCase()} allocated`, usage, 'classic-only allocation-meter');
+  return `<div class="resource-row" title="${esc(allocationDescription(n, key))}"><div class="resource-line"><span class="metric-label">${key.toUpperCase()}</span><strong class="metric-value">${value}</strong></div>${bar}</div>`;
 }
 function usageMeterMarkup(label, value, className) {
   const usable = validNumber(value) !== null && value >= 0 && value <= 100 ? value : null;
@@ -251,7 +253,7 @@ function usageMeterMarkup(label, value, className) {
   const hue = usable === null ? null : 140 - 108 * blend(25, 35) - 32 * blend(65, 75);
   return usable === null
     ? `<span class="${esc(className)} is-unavailable" aria-hidden="true"></span>`
-    : `<span class="${esc(className)}" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${usable}"><span style="width:100%;clip-path:inset(0 ${100 - usable}% 0 0 round 3px);--usage-meter-hue:${hue}" aria-hidden="true"></span></span>`;
+    : `<span class="${esc(className)}" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${usable}"><span style="width:100%;clip-path:inset(0 ${100 - usable}% 0 0 round 3px);--usage-meter-hue:${hue};--usage-pct:${usable}" aria-hidden="true"></span></span>`;
 }
 function gpuMetricMarkup(label, value) {
   const usable = validNumber(value) !== null && value >= 0 && value <= 100 ? value : null;
@@ -289,17 +291,22 @@ function storageMarkup(n) {
   }).join('') : `<p class="storage-empty">${n.stale ? 'Awaiting fresh data' : 'Not reported'}</p>`}</div>`;
 }
 renderNodes = function() {
+  $('#classic-node-count').textContent = liveState.error ? 'Connection lost' : `${nodes.filter(n => !n.isCloud).length} local`;
   if (liveState.mode === 'demo') return demoRender.nodes();
   const previousMeters = window.dashboardMotion.captureMeters?.($('#node-grid'));
   $('#node-grid').innerHTML = nodes.length ? nodes.map(n => {
     const modelLabel = nodeGpuModelLabel(n), status = nodeStatus(n);
+    const usageKnown = status.connection === 'On' && (n.isCloud || n.slurmFresh) && !n.hasUnknownGpuAllocation;
+    const inUse = usageKnown ? n.gpus.filter(g => g.occupied).length : '—';
     return `<article class="node live-node panel ds-server-card ${n.stale ? 'drain-node' : ''}" aria-label="${esc(displayNodeName(n.id))}">
       <button class="node-summary" data-node="${esc(n.id)}" aria-label="${esc(displayNodeName(n.id))} details, reporting ${status.connection}, Slurm ${esc(status.slurm)}">
         ${nodeAddressMarkup(n.id)}
+        <span class="classic-only node-age">${esc(ageText(n.receivedAt))}</span>
         <div class="node-header"><div class="node-heading"><div class="node-title"><span class="node-name">${esc(displayNodeName(n.id))}</span></div>${nodeStatusMarkup(n)}</div><span class="node-model-badge" title="${esc(modelLabel)}">${esc(modelLabel)}</span></div>
         ${n.gpus.length ? '' : '<p class="node-no-gpu">Waiting for the node collector</p>'}
         <div class="resource-metrics" aria-label="${n.isCloud ? 'Host utilization' : 'Slurm resources: free / total'}">${n.isCloud ? resourceMarkup('CPU', !n.stale ? n.raw?.cpu_percent : null) + resourceMarkup('RAM', !n.stale ? n.raw?.ram_percent : null) : allocationMarkup(n, 'cpu') + allocationMarkup(n, 'ram')}</div>
         ${storageMarkup(n)}
+        <span class="classic-only node-usage" title="GPUs with an allocation or observed process / reported GPUs">GPUS <strong>${inUse} / ${n.total || '—'}</strong></span>
       </button>
       ${n.gpus.length ? `<div class="gpu-jobs-summary">${gpuJobsCaptionMarkup(n)}${n.gpus.map(g => gpuBlockMarkup(n, g)).join('')}</div>` : ''}
     </article>`;
