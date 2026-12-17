@@ -1,0 +1,151 @@
+/* Share the main dashboard's data, sort headers, links and controls at every width. */
+#jobs-shortcut, .node-fold { display: none }
+
+@media (max-width: 740px) {
+  #main { padding: 12px clamp(10px, 3.5vw, 18px) 0 }
+  #overview .page-heading { gap: 0; margin-bottom: 16px }
+  .page-title-group { display: flex; justify-content: space-between; align-items: center; gap: 10px }
+  #page-title { font-size: clamp(21px, 5.7vw, 27px); text-align: left; text-wrap: balance }
+  #jobs-shortcut {
+    flex-shrink: 0;
+    display: inline-flex; justify-content: center; align-items: center; gap: 4px;
+    min-height: 44px; padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: 24px;
+    background: var(--selected, var(--link)); color: var(--page-bg);
+  }
+  :root[data-design-version="classic"] #jobs-shortcut { color: white }
+  #jobs-shortcut svg { width: 15px; height: 15px }
+  #overview .heading-controls {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-row: auto; gap: 6px;
+  }
+  #overview .header-action { min-width: 44px; min-height: 44px; gap: 5px; padding: 4px; font-size: 12px }
+  #overview .snapshot { font-size: 12px; min-width: 0; white-space: normal; margin: 0 }
+  #overview .heading-controls > .snapshot { grid-column: 1/-1; min-height: 44px }
+  #overview .install-line { grid-column: 1/-1 }
+  #overview .install-line .snapshot { flex-basis: auto }
+  #install-app { min-height: 44px; flex-shrink: 0 }
+
+  /* A separate disclosure keeps the whole summary available for server details. */
+  .live-node { position: relative }
+  .node-fold {
+    position: absolute; inset-block-start: 8px; inset-inline-end: 6px;
+    display: grid; place-items: center; width: 44px; height: 44px;
+    color: var(--action-ink, var(--link)); border-radius: 50%;
+  }
+  .node-fold svg { width: 28px; height: 28px; padding: 5px; border-radius: 50%; background: var(--accent-wash, var(--soft-blue)) }
+  .node-fold[aria-expanded="true"] svg { transform: rotate(180deg) }
+  .live-node:has(> .node-fold[aria-expanded="false"]) {
+    .resource-metrics, .node-storage, .gpu-jobs-summary { display: none }
+    .node-summary { padding-bottom: 14px; border-radius: inherit }
+  }
+  #node-grid .node-model-badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: right; border-radius: 10px }
+  #node-grid .node-unallocated { display: inline-block }
+  :root:not([data-design-version="classic"]) #node-grid .node-summary[data-node] {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 5px; padding-inline: 14px;
+    .node-header { display: contents }
+    .node-address { grid-area: 1/1; margin: 0 }
+    .node-model-badge { grid-area: 1/2; justify-self: end; margin: 0 38px 0 0; max-width: calc(100% - 38px) }
+    .node-heading { grid-column: 1/-1; margin: 3px 38px 0 0; flex-wrap: wrap; row-gap: 2px }
+    .node-title { max-width: 100% }
+    .node-status-line { margin-left: auto }
+    .node-no-gpu, .resource-metrics, .node-storage { grid-column: 1/-1 }
+  }
+  :root[data-design-version="classic"] .live-node:has(> .node-fold) {
+    .node-summary { grid-template-columns: auto minmax(0, 1fr) auto }
+    :is(.node-slurm-state, .node-age) { margin-right: 36px }
+    .node-summary:has(.node-no-gpu) { padding-bottom: 16px }
+    .node-summary:has(.report-note) .node-no-gpu { margin-top: 34px }
+    .node-summary .node-model-badge { border-radius: 0 }
+  }
+  .gpu-job-link, #waiting-help, .go-to-rules, .my-actions button, #pin-job { min-height: 44px }
+  .icon-button, .sbatch-rankings-close, .sbatch-rankings-tabs button, .pagination button,
+  .my-jobs-controls button, .jobs-tabs button, .job-sort-button, #jobs .table-arrow, .job-priority-button, .job-reason {
+    min-width: 44px; min-height: 44px;
+  }
+  #sbatch-rankings-panel { bottom: max(12px, env(safe-area-inset-bottom)); max-height: calc(100dvh - 32px) }
+  .sbatch-rankings-tabs button { white-space: normal; line-height: 1.3 }
+
+  #jobs { margin-bottom: max(16px, env(safe-area-inset-bottom)); scroll-margin-top: 0 }
+  #jobs:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+  #jobs .jobs-header { padding: 14px 12px 0; gap: 10px }
+  #jobs .title-row { flex-wrap: wrap; gap: 8px }
+  #jobs .sbatch-rankings-launcher { position: static; min-height: 46px; padding: 6px 12px; border-radius: 10px; gap: 6px }
+  #jobs .jobs-tools { grid-template-columns: repeat(3, minmax(0, 1fr)) auto }
+  #jobs .jobs-filters { display: contents }
+  #jobs .job-filter { width: 100% }
+  #jobs .search { grid-column: 1/-1; grid-row: 1 }
+  #jobs :is(.job-filter select, .search, .reset-job-filters) { height: 44px }
+  #jobs :is(.job-filter select, .search input) { font-size: 16px }
+  #jobs .jobs-tabs { margin: 10px 12px 6px; width: auto; gap: 4px }
+  #jobs .jobs-tabs button { flex: 1; padding: 5px 2px; gap: 4px; justify-content: center; flex-wrap: wrap }
+  #jobs .jobs-scroll-hint, #jobs colgroup { display: none }
+  #jobs .table-scroll { overflow: visible }
+  #jobs .jobs-table, #jobs thead { display: block; min-width: 0 }
+  #jobs thead tr {
+    display: grid; grid-template-columns: .8fr 1fr 1fr 1.2fr;
+    background: var(--table-header-bg); border-block: 1px solid var(--divider);
+  }
+  #jobs thead th { padding: 0; background: transparent; border: 0; font-size: 12px; letter-spacing: 0; text-transform: none }
+  #jobs thead th:nth-child(n+5) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  #jobs .job-sort-button { justify-content: center; outline-offset: -3px }
+  #jobs .job-sort-button.is-active { color: var(--action-ink, var(--link)) }
+
+  /* Reflow the existing rows so refreshing, paging and sorting keep one focus target. */
+  #job-rows { display: grid; gap: 10px; padding: 12px }
+  #job-rows tr[data-job-state] {
+    display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) 30% 48px;
+    grid-template-areas: "id state state" "name name details" "user priority gpus" "target target target";
+    gap: 4px 10px; min-width: 0; padding: 12px;
+    border: 1px solid var(--divider); border-radius: 14px; background: var(--overlay-card, var(--table-header-bg));
+  }
+  #job-rows tr[data-job-state]::before {
+    content: attr(data-job-state); grid-area: state; justify-self: end; text-align: right;
+    font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--text-secondary); overflow-wrap: anywhere;
+  }
+  #job-rows tr[data-job-state="RUNNING"]::before { color: var(--running-text) }
+  #job-rows tr[data-job-state="PENDING"]::before { color: var(--pending-text) }
+  #job-rows tr td {
+    min-width: 0; padding: 0; border: 0; text-align: left;
+    overflow: visible; white-space: normal; overflow-wrap: anywhere; font-size: 14px;
+  }
+  #job-rows td:first-child:not(.empty-state) { grid-area: id; color: var(--text-secondary); font-size: 13px }
+  #job-rows td:first-child:not(.empty-state)::before { content: "#" }
+  #job-rows .job-name-cell { grid-area: name; align-self: center }
+  #job-rows .job-name { font-size: 16px; line-height: 1.4; min-height: 44px; font-weight: 600 }
+  #job-rows td:nth-child(3) { grid-area: user }
+  #job-rows td:nth-child(3)::before { content: "User" }
+  #job-rows .job-priority { grid-area: priority }
+  #job-rows .job-priority::before { content: "Priority" }
+  #job-rows td:nth-child(5) { grid-area: gpus }
+  #job-rows td:nth-child(5)::before { content: "GPUs" }
+  #job-rows .job-target-cell { grid-area: target; border-top: 1px solid var(--divider); padding-top: 8px; margin-top: 4px }
+  #job-rows .job-target-cell::before { content: "Node" }
+  #job-rows .pending-reason::before { content: "Node / Reason" }
+  #job-rows td:nth-child(n+3)::before { display: block; font-size: 12px; color: var(--text-tertiary); margin-bottom: 2px }
+  #job-rows .job-priority-button { max-width: 100%; text-align: left; margin: -10px 0; padding: 0; overflow-wrap: anywhere }
+  #job-rows .job-target-cell > span, #job-rows .job-reason { display: block; white-space: normal; overflow-wrap: anywhere }
+  #job-rows .job-reason { width: 100%; margin-block: -6px }
+  #job-rows td:nth-child(7) { grid-area: details; justify-self: end }
+  #jobs .table-footer { font-size: 13px; padding: 10px 12px; gap: 6px }
+  #jobs .pagination { gap: 6px; margin-left: auto }
+}
+
+@media (min-width: 601px) and (max-width: 710px) {
+  #overview :is(.refresh-icon, .t-icon-swap) { display: none }
+}
+
+@media (max-width: 600px) {
+  #overview .heading-controls { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  #jobs .jobs-tools { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+
+@media (max-width: 445px) {
+  #jobs .title-row { display: grid; grid-template-columns: auto 1fr auto }
+  #jobs .title-row .count-chip { justify-self: start }
+  #jobs .my-jobs-controls { grid-area: 2/1/3/3; margin-left: 0; justify-self: start }
+  #jobs .sbatch-rankings-launcher { grid-area: 2/3 }
+  #jobs-shortcut { padding-inline: 9px }
+}
+@media (max-width: 360px) {
+  #overview .refresh-icon { display: none }
+  #jobs .jobs-tabs button { flex-direction: column; gap: 2px }
+}

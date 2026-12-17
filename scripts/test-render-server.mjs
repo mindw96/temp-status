@@ -208,9 +208,33 @@ try {
     const asset = await raw(base, path, {headers: {'Accept-Encoding': 'br'}});
     assert.equal(asset.status, 200);
     assert.notEqual(asset.headers.etag, differentEncoding.headers.etag);
+    assert.equal(asset.headers['cache-control'], 'public, max-age=0, must-revalidate');
     const cached = await raw(base, path + '?unchanged', {headers: {'Accept-Encoding': 'br', 'If-None-Match': asset.headers.etag}});
     assert.equal(cached.status, 304); assert.equal(cached.body.length, 0);
   }
+  // Even on the same warm Brotli entry, choose the cache policy for this URL.
+  const digest = createHash('sha256').update(await readFile('public/app.js')).digest('hex').slice(0, 32);
+  const version = '?v=' + digest;
+  assert.ok(htmlBytes.toString().includes('app.js' + version));
+  const headers = {'Accept-Encoding': 'br'};
+  const script = await raw(base, '/app.js' + version, {headers});
+  assert.equal(script.status, 200);
+  assert.equal(script.headers['cache-control'], 'public, max-age=31536000, immutable');
+  assert.deepEqual(brotliDecompressSync(script.body), await readFile('public/app.js'));
+  for (const method of ['GET', 'HEAD']) {
+    const hit = await raw(base, '/app.js' + version, {method, headers: {...headers, 'If-None-Match': script.headers.etag}});
+    assert.equal(hit.status, 304);
+    assert.equal(hit.headers['cache-control'], script.headers['cache-control']);
+    assert.equal(hit.body.length, 0);
+  }
+  for (const url of ['/app.js', '/app.js?v=' + '0'.repeat(32), '/app.js' + version + '&x=1',
+    '/a100/' + version, '/' + version, '/manifest.webmanifest' + version, '/icon-192.png' + version]) {
+    const fallback = await raw(base, url, {headers});
+    assert.equal(fallback.status, 200);
+    assert.equal(fallback.headers['cache-control'], 'public, max-age=0, must-revalidate', url);
+    if (url.startsWith('/app.js')) assert.deepEqual(fallback.body, script.body);
+  }
+  assert.equal((await raw(base, '/api/snapshot' + version)).headers['cache-control'], 'no-store');
   // A static validator must never suppress a report, API response, or error.
   node.gpus[0].gpu_utilization = 91;
   const previousReceivedAt = snapshot.nodes.find(n => n.data.server_name === 'test-node').receivedAt;

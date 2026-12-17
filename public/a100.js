@@ -14,14 +14,21 @@
     leeki:'이건일',anu:'아누',kimhy:'김하영'
   });
   const errors = Object.freeze({
-    quota_unavailable:'GPU quota is unavailable.',
-    storage_unavailable:'Storage usage is unavailable.',
     jobs_unavailable:'The job list could not be updated.',
     pods_unavailable:'Pod status could not be updated.',
     gpu_metrics_unavailable:'Some GPU activity measurements are unavailable.',
     collection_timeout:'The collector did not finish in time.',
     collection_failed:'The collector could not complete this report.'
   });
+  const reasons = new Map([
+    ['ContainerCreating', 'A container is starting.'],
+    ['PodInitializing', 'The pod is initializing.'],
+    ['CrashLoopBackOff', 'A container keeps stopping. Kubernetes will retry.'],
+    ['ErrImagePull', 'Kubernetes could not download a container image.'],
+    ['ImagePullBackOff', 'Kubernetes will retry the image download.'],
+    ['CreateContainerConfigError', 'A container could not start with its current configuration.'],
+    ['OOMKilled', 'A container was stopped because it ran out of memory.']
+  ]);
   const $ = selector => document.querySelector(selector);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
   const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -62,39 +69,70 @@
   function percentage(value) {
     return number(value) !== null && value <= 100 ? `${Math.round(value)}%` : '—';
   }
-  function meter(label, value, extraClass = '') {
+  function meter(label, value, storage = false) {
     const valid = number(value) !== null && value <= 100;
-    const blend = (start, end) => Math.max(0, Math.min(1, (value - start) / (end - start)));
-    const hue = valid ? 140 - 108 * blend(25,35) - 32 * blend(65,75) : 0;
-    return `<span class="a100-meter ${extraClass}"${valid ? ` role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"` : ' aria-hidden="true"'}>${valid ? `<span style="width:${value}%;--a100-hue:${hue}"></span>` : ''}</span>`;
+    let fill = '';
+    if (valid) {
+      const blend = (start, end) => Math.max(0, Math.min(1, (value - start) / (end - start)));
+      const hue = storage ? `;--a100-hue:${140 - 108 * blend(25,35) - 32 * blend(65,75)}` : '';
+      fill = `<span style="width:${value}%${hue}"></span>`;
+    }
+    return `<span class="a100-meter${storage ? ' a100-storage-meter' : ''}"${valid ? ` role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"` : ' aria-hidden="true"'}>${fill}</span>`;
   }
   function renderSummary() {
     const data = report();
-    const quota = data?.quota;
-    const quotaValid = !!quota && !reportStale() && !quota.error && fresh(quota.collected_at) && number(quota.gpu_used) !== null && number(quota.gpu_limit) !== null;
-    const quotaNote = quotaValid
-      ? `${numericText(Math.max(0,quota.gpu_limit - quota.gpu_used))} within lab quota · not cluster-wide availability`
-      : quota?.error ? 'GPU quota is unavailable.' : data ? 'GPU quota is stale or not reported.' : 'Waiting for quota report.';
-    const jobs = allJobs();
-    const jobCounts = jobsFresh();
-    const storage = data?.storage;
-    const storageValid = !!storage && !storage.error && !reportStale() && fresh(storage.collected_at, STORAGE_STALE_MS) && number(storage.used_bytes) !== null && number(storage.limit_bytes) !== null && storage.limit_bytes > 0;
+    const summary = $('#a100-summary');
+    summary.hidden = !data;
+    if (!data) {
+      summary.innerHTML = '';
+      return;
+    }
+    const {quota,storage} = data;
+    const quotaError = quota?.error || data.errors?.includes('quota_unavailable');
+    const quotaStale = reportStale() || (quota?.collected_at && !fresh(quota.collected_at));
+    const quotaValid = !quotaError && !quotaStale && quota?.collected_at && number(quota.gpu_used) !== null && number(quota.gpu_limit) !== null;
+    const remaining = quotaValid ? Math.max(0, quota.gpu_limit - quota.gpu_used) : null;
+    const quotaNote = quotaValid ? 'Free GPUs across the cluster may differ.'
+      : quotaStale && !quotaError ? 'Lab quota data is stale.' : 'Lab quota is unavailable.';
+    const storageError = storage?.error || data.errors?.includes('storage_unavailable');
+    const storageValid = !!storage && !storageError && !reportStale() && fresh(storage.collected_at, STORAGE_STALE_MS) && number(storage.used_bytes) !== null && number(storage.limit_bytes) !== null && storage.limit_bytes > 0;
     const storagePercent = storageValid ? storage.used_bytes / storage.limit_bytes * 100 : null;
-    const storageNote = storageValid ? `Lab-wide GPFS quota · measured ${timestamp(storage.collected_at, false)}` : storage?.error ? 'Storage usage is unavailable.' : data ? 'Storage usage is stale or not reported.' : 'Waiting for storage report.';
-    $('#a100-summary').innerHTML = `<div class="a100-summary-card"><div class="a100-summary-title"><span>Requested GPUs</span><span class="a100-summary-value">${quotaValid ? numericText(quota.gpu_used) : '—'} <span class="a100-denominator">/ ${quotaValid ? numericText(quota.gpu_limit) : '—'}</span></span></div><p class="a100-summary-note">${esc(quotaNote)}</p><div class="a100-counts"><span>Running <b>${jobCounts ? jobs.length : '—'}</b></span></div></div><div class="a100-summary-card"><div class="a100-summary-title"><span>Shared storage</span><span class="a100-summary-value">${storageValid ? numericText(storagePercent) : '—'}<span class="a100-denominator">${storageValid ? '%' : ''}</span></span></div><div class="a100-storage-line"><span>Used / quota</span><span>${storageValid ? `${byteText(storage.used_bytes)} / ${byteText(storage.limit_bytes)}` : '— / —'}</span></div>${meter('Shared storage usage',storagePercent === null ? null : Math.min(100,storagePercent),'a100-storage-meter')}<p class="a100-summary-note">${esc(storageNote)}</p></div>`;
+    const storageNote = storageValid ? `Lab-wide GPFS quota · measured ${timestamp(storage.collected_at, false)}` : storageError ? 'Storage usage is unavailable.' : 'Storage usage is stale or not reported.';
+    summary.innerHTML = `<div class="a100-summary-card">
+      <div class="a100-summary-title"><span>Lab GPU quota</span><span class="a100-summary-value">${numericText(remaining)} <span class="a100-denominator">remaining</span></span></div>
+      <div class="a100-storage-line"><span>Requested / limit</span><span>${quotaValid ? `${numericText(quota.gpu_used)} / ${numericText(quota.gpu_limit)}` : '— / —'}</span></div>
+      <p class="a100-summary-note">${esc(quotaNote)}</p>
+    </div>
+    <div class="a100-summary-card">
+      <div class="a100-summary-title"><span>Shared storage</span><span class="a100-summary-value">${storageValid ? numericText(storagePercent) : '—'}<span class="a100-denominator">${storageValid ? '%' : ''}</span></span></div>
+      <div class="a100-storage-line"><span>Used / quota</span><span>${storageValid ? `${byteText(storage.used_bytes)} / ${byteText(storage.limit_bytes)}` : '— / —'}</span></div>
+      ${meter('Shared storage usage',storagePercent === null ? null : Math.min(100,storagePercent),true)}
+      <p class="a100-summary-note">${esc(storageNote)}</p>
+    </div>`;
   }
   function renderConnection() {
     const data = report();
     const messages = [];
+    const status = $('#a100-connection');
+    const stamp = $('#a100-timestamp');
+    // The API also marks an empty snapshot stale. Only an actual report can age.
+    const empty = !data && !state.error && !!state.snapshot;
+    status.dataset.state = state.error ? 'error' : data ? 'report' : empty ? 'empty' : 'loading';
     if (state.error) messages.push(state.error + (data ? ' Showing the last received report.' : ' Live data is unavailable.'));
-    if (!data && !state.error) messages.push(state.loading ? 'Connecting to the A100 collector…' : 'Waiting for the first A100 report. This page checks every 30 seconds.');
+    if (!data && !state.error) messages.push(empty ? 'No current report · Available during rental periods' : 'Checking for an A100 report…');
     if (reportStale()) messages.push('The A100 report is stale. Current GPU activity is unavailable.');
     if (data && !jobsFresh() && !reportStale()) messages.push('Job status is stale or unavailable. Listed jobs may have changed.');
-    for (const code of new Set(Array.isArray(data?.errors) ? data.errors : [])) messages.push(errors[code] || 'Part of the report is unavailable.');
-    $('#a100-connection').textContent = [...new Set(messages)].join(' ');
-    $('#a100-connection').hidden = !messages.length;
-    $('#a100-timestamp').textContent = data ? timestamp(data.collected_at) : 'No report received';
-    $('#a100-timestamp').title = data ? `Collected at ${timestamp(data.collected_at)} · received at ${timestamp(state.snapshot.received_at)}` : 'Waiting for the A100 collector';
+    for (const code of new Set(data?.errors || [])) {
+      // Quota and storage errors already appear next to their unavailable values.
+      if (code !== 'quota_unavailable' && code !== 'storage_unavailable') messages.push(errors[code] || 'Part of the report is unavailable.');
+    }
+    const message = [...new Set(messages)].join(' ');
+    if (status.textContent !== message) status.textContent = message;
+    status.hidden = !message;
+    if (data) stamp.textContent = timestamp(data.collected_at);
+    else if (empty) stamp.textContent = `Checked ${timestamp(state.snapshot.server_time ?? state.lastAttempt, false)}`;
+    else stamp.textContent = state.error ? 'Check failed' : 'Checking…';
+    stamp.title = data ? `Collected at ${timestamp(data.collected_at)} · received at ${timestamp(state.snapshot.received_at)}` : state.error || message;
   }
   function renderOwners() {
     const users = [...new Set(allJobs().map(job => job.owner).filter(Boolean))];
@@ -123,15 +161,22 @@
     const partial = gpuRequest !== null && gpuRequest > gpus.length && gpus.length > 0;
     const measurementTimes = job.metrics_error ? gpus.map(gpu => dateValue(gpu.collected_at)).filter(Number.isFinite) : [];
     const lastMeasurement = measurementTimes.length ? timestamp(Math.min(...measurementTimes),false) : 'unknown time';
-    return `<article class="a100-job-card"><div class="a100-job-top"><span class="a100-job-owner" title="${esc(ownerName(job.owner))}">${esc(ownerName(job.owner))}</span><span class="a100-job-status">${esc(job.status)}</span></div><button type="button" class="a100-job-name" data-a100-job="${esc(job.id)}" aria-label="${esc(job.name)}, job details">${esc(job.name || 'Unnamed job')}</button><div class="a100-job-meta"><span>${gpuRequest === null ? 'GPU request unavailable' : `${esc(unitCount(gpuRequest,'GPU'))} requested`}</span><span>${esc(duration(job))}</span></div>${job.reason ? `<p class="a100-job-reason a100-warning">${esc(job.reason)}</p>` : ''}<div class="a100-gpu-list">${gpus.length ? gpus.map((gpu,index) => gpuMarkup(gpu,index,gpus.length,job)).join('') : `<p class="a100-metrics-note">${esc(noMetrics)}</p>`}</div>${partial ? `<p class="a100-metrics-note a100-warning">Measurements received for ${gpus.length} of ${numericText(gpuRequest)} requested GPUs.</p>` : ''}${job.metrics_error && gpus.length ? `<p class="a100-metrics-note a100-warning">Last measurement: ${esc(lastMeasurement)}. The latest collection was incomplete.</p>` : ''}${restarts ? `<p class="a100-metrics-note">${restarts} container ${restarts === 1 ? 'restart' : 'restarts'}</p>` : ''}</article>`;
+    return `<article class="a100-job-card"><div class="a100-job-top"><span class="a100-job-owner" title="${esc(ownerName(job.owner))}">${esc(ownerName(job.owner))}</span></div><button type="button" class="a100-job-name" data-a100-job="${esc(job.id)}" aria-label="${esc(job.name)}, job details">${esc(job.name || 'Unnamed job')}</button><div class="a100-job-meta"><span>${gpuRequest === null ? 'GPU request unavailable' : `${esc(unitCount(gpuRequest,'GPU'))} requested`}</span><span>${esc(duration(job))}</span></div>${job.reason ? `<p class="a100-job-reason a100-warning">${esc(reasons.get(job.reason) || job.reason)}</p>` : ''}<div class="a100-gpu-list">${gpus.length ? gpus.map((gpu,index) => gpuMarkup(gpu,index,gpus.length,job)).join('') : `<p class="a100-metrics-note">${esc(noMetrics)}</p>`}</div>${partial ? `<p class="a100-metrics-note a100-warning">Measurements received for ${gpus.length} of ${numericText(gpuRequest)} requested GPUs.</p>` : ''}${job.metrics_error && gpus.length ? `<p class="a100-metrics-note a100-warning">Last measurement: ${esc(lastMeasurement)}. The latest collection was incomplete.</p>` : ''}${restarts ? `<p class="a100-metrics-note">${restarts} container ${restarts === 1 ? 'restart' : 'restarts'}</p>` : ''}</article>`;
   }
   function renderJobs() {
+    const section = $('.a100-jobs');
+    section.hidden = !report();
+    if (section.hidden) {
+      $('#a100-active-count').textContent = '—';
+      $('#a100-job-cards').innerHTML = '';
+      return;
+    }
     const focus = window.dashboardMotion?.captureFocus?.($('#a100-job-cards'));
     const jobs = allJobs();
     const visible = jobs.filter(matches).sort((a,b) => String(a.name).localeCompare(String(b.name)));
     const current = jobsFresh(), filtered = state.owner || state.search;
     $('#a100-active-count').textContent = !current ? '—' : filtered ? `${visible.length} / ${jobs.length}` : String(jobs.length);
-    const empty = !report() ? 'Waiting for the first report.' : !current ? 'The current job list is unavailable.' : filtered ? 'No matching running jobs.' : 'No running jobs in the latest report.';
+    const empty = !current ? 'The current job list is unavailable.' : filtered ? 'No matching running jobs.' : 'No running jobs in the latest report.';
     $('#a100-job-cards').innerHTML = visible.length ? visible.map(jobMarkup).join('') : `<p class="a100-empty">${empty}</p>`;
     window.dashboardMotion?.restoreFocus?.(focus);
   }
@@ -196,7 +241,9 @@
       const response = await fetch('/api/a100/snapshot',{signal:abort.signal,headers:{Accept:'application/json'},cache:'no-store'});
       if (!response.ok) throw new Error(`The report service returned HTTP ${response.status}.`);
       const snapshot = await response.json();
-      if (!snapshot || typeof snapshot !== 'object' || !Object.hasOwn(snapshot,'report') || (snapshot.report !== null && (!Array.isArray(snapshot.report.jobs) || snapshot.report.schema_version !== 1))) throw new Error('The report service returned an invalid response.');
+      if (!snapshot || typeof snapshot !== 'object' || !Object.hasOwn(snapshot,'report') ||
+        (snapshot.report !== null && (snapshot.report.schema_version !== 1 || !Array.isArray(snapshot.report.jobs) ||
+          !Array.isArray(snapshot.report.errors ?? [])))) throw new Error('The report service returned an invalid response.');
       state.snapshot = snapshot;
       const serverTime = dateValue(snapshot.server_time);
       state.offset = Number.isFinite(serverTime) ? serverTime - Date.now() : 0;
@@ -218,7 +265,18 @@
   }
   $('#a100-refresh').addEventListener('click',loadSnapshot);
   $('#a100-owner').addEventListener('change',event => {state.owner = event.target.value;renderJobs();});
-  $('#a100-search').addEventListener('input',event => {state.search = event.target.value.trim().toLocaleLowerCase();renderJobs();});
+  const search = $('#a100-search');
+  let composing = false;
+  function applySearch(event) {
+    if (composing || event.isComposing) return;
+    const value = event.target.value.trim().toLocaleLowerCase();
+    if (state.search === value) return;
+    state.search = value;
+    renderJobs();
+  }
+  search.addEventListener('compositionstart', () => { composing = true; });
+  search.addEventListener('compositionend', event => { composing = false; applySearch(event); });
+  search.addEventListener('input',applySearch);
   $('#main').addEventListener('click',event => {
     const button = event.target.closest('[data-a100-job]');
     if (!button) return;

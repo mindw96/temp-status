@@ -1,14 +1,10 @@
-/* A floating view that leaves the existing dashboard layout intact. */
+/* Inline launcher and a separate non-modal ranking panel. */
 .sbatch-rankings-launcher {
-  position:fixed;
-  right:max(22px, env(safe-area-inset-right));
-  bottom:max(20px, env(safe-area-inset-bottom));
-  z-index:30;
   display:inline-flex;
   align-items:center;
   gap:8px;
-  min-height:44px;
-  padding:10px 16px;
+  min-height:38px;
+  padding:7px 12px;
   border:1px solid var(--toggle-border);
   border-radius:100px;
   background:var(--dialog-bg);
@@ -26,7 +22,7 @@
 .sbatch-rankings-panel {
   position:fixed;
   right:max(22px, env(safe-area-inset-right));
-  bottom:calc(max(20px, env(safe-area-inset-bottom)) + 56px);
+  bottom:max(20px, env(safe-area-inset-bottom));
   z-index:31;
   display:flex;
   flex-direction:column;
@@ -71,8 +67,7 @@
 .sbatch-rankings-updated {margin-bottom:3px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
 @keyframes sbatch-rankings-appear {from {opacity:0;transform:translateY(7px) scale(.98)} to {opacity:1;transform:none}}
 @media (max-width:480px) {
-  .sbatch-rankings-launcher {right:max(12px, env(safe-area-inset-right));bottom:max(12px, env(safe-area-inset-bottom))}
-  .sbatch-rankings-panel {right:max(12px, env(safe-area-inset-right));bottom:calc(max(12px, env(safe-area-inset-bottom)) + 56px);width:calc(100vw - 24px);max-height:calc(100dvh - 92px)}
+  .sbatch-rankings-panel {right:max(12px, env(safe-area-inset-right));bottom:max(12px, env(safe-area-inset-bottom));width:calc(100vw - 24px);max-height:calc(100dvh - 92px)}
 }
 @media (prefers-reduced-motion:reduce) {
   .sbatch-rankings-panel {animation:none}

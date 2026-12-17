@@ -341,8 +341,8 @@ for (const missing of ['all reports', 'Slurm report', 'node report', 'replaced n
   assert.equal(partial.evaluate('lastKnown(nodes[0].receivedAt) && !fresh(nodes[0].receivedAt)'), true);
   assert.equal(partial.evaluate('nodes[0].gpus[0].util'), 40);
   assert.equal(partial.evaluate('nodes[0].gpus[0].allocated'), true);
-  assert.equal(partial.evaluate('canConfirmEmptySlot(nodes[0], nodes[0].gpus[0])'), false);
-  assert.doesNotMatch(partial.element('#node-grid').innerHTML, /my-gpu|No allocation reported/);
+  assert.equal(partial.evaluate('isUnallocated(nodes[0], nodes[0].gpus[0])'), false);
+  assert.doesNotMatch(partial.element('#node-grid').innerHTML, /my-gpu|Unallocated/);
   assert.equal(partial.evaluate('nodes[0].slurmFresh'), false);
   assert.equal(partial.element('#connection-status').hidden, false);
   assert.match(partial.element('#connection-status').textContent, /Waiting/i);

@@ -133,10 +133,8 @@ try {
   assert.equal((await (await get('/api/fun-jobs')).json()).archive.status, 'unavailable');
   assert.equal((await (await get('/api/snapshot')).json()).slurm.data.squeue.length, 1);
   for (const path of ['/fun-jobs.js', '/fun-jobs.css']) {
-    const asset = await get(path);
-    assert.equal(asset.status, 200);
-    assert.match(asset.headers.get('cache-control'), /must-revalidate/);
-    assert.ok(asset.headers.get('etag'));
+    // The archive API remains active while its retired UI stays out of the bundle.
+    assert.equal((await get(path)).status, 404);
   }
   await close(server);
   server = await listen();
@@ -146,4 +144,4 @@ try {
   assert.equal((await post({...report, squeue: []})).status, 200);
   assert.deepEqual((await (await get('/api/fun-jobs')).json()).archive, historicalClean);
 } finally { await close(server); }
-console.log('PASS: four pattern categories, excluded symmetric numbers and repeating blocks, live/history archive validation, preserved import provenance and submission times, read/write access, optional failure isolation, no normal snapshot growth, static assets, finished-job retention and restart rehydration.');
+console.log('PASS: four pattern categories, excluded symmetric numbers and repeating blocks, live/history archive validation, preserved import provenance and submission times, read/write access, optional failure isolation, no normal snapshot growth, archived UI exclusion, finished-job retention and restart rehydration.');

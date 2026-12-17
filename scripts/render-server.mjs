@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {gzip as gzipCallback, brotliCompress as brotliCallback, constants as zlibConstants} from 'node:zlib';
 import worker from '../dist/server/index.js';
-import {STATIC_ASSETS} from './static-assets.mjs';
+import {ASSETS, assetPath, assetCacheControl} from '../dist/server/static-assets.mjs';
 import {localDB} from './local-db.mjs';
 
 const MAX_BODY = 8 * 1024 * 1024;
@@ -67,7 +67,6 @@ async function prepareResponse(response, cacheable = false) {
   if (compressible) {
     headers.set('Vary', [...new Set([...(headers.get('Vary') || '').split(',').map(v => v.trim()).filter(Boolean), 'Accept-Encoding'])].join(', '));
   }
-  if (cacheable) headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
   return {
     status: response.status, headers, body, compressible, cacheable,
     encodings: new Map(), etags: new Map()
@@ -93,7 +92,7 @@ function matchesEtag(header, etag) {
   });
 }
 
-async function sendPreparedResponse(req, res, entry) {
+async function sendPreparedResponse(req, res, entry, cacheControl) {
   const headers = new Headers(entry.headers);
   const coding = selectEncoding(req.headers['accept-encoding'], entry.compressible && entry.body.length >= 1024);
   if (coding === null) {
@@ -103,6 +102,7 @@ async function sendPreparedResponse(req, res, entry) {
   if (coding !== 'identity') headers.set('Content-Encoding', coding);
   const body = await compressedBody(entry, coding);
   if (entry.cacheable) {
+    headers.set('Cache-Control', cacheControl);
     // Strong validators identify the selected wire representation, not just the
     // decoded source. A new build changes the digest and is downloaded normally.
     if (!entry.etags.has(coding)) entry.etags.set(coding, `"${createHash('sha256').update(body).digest('hex')}"`);
@@ -134,14 +134,14 @@ export function createRenderServer({reportToken = process.env.STATUS_REPORT_TOKE
   const assetCache = new Map();
   const server = createServer({requestTimeout: 30000, headersTimeout: 15000}, async (req, res) => {
     try {
-      const path = new URL(req.url, 'http://localhost').pathname;
+      const {pathname: path, search} = new URL(req.url, 'http://localhost');
       if (path === '/healthz' && ['GET', 'HEAD'].includes(req.method)) {
         return await sendResponse(req, res, new Response(JSON.stringify({ok: true}), {
           headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}
         }));
       }
-      const assetKey = path === '/' ? '/index.html' : path === '/a100' || path === '/a100/' ? '/a100.html' : path;
-      if (['GET', 'HEAD'].includes(req.method) && STATIC_ASSETS.has(assetKey)) {
+      const assetKey = assetPath(path);
+      if (['GET', 'HEAD'].includes(req.method) && Object.hasOwn(ASSETS, assetKey)) {
         if (!assetCache.has(assetKey)) {
           const pending = worker.fetch(new Request('http://localhost' + assetKey), env, {})
             .then(async response => {
@@ -152,7 +152,10 @@ export function createRenderServer({reportToken = process.env.STATUS_REPORT_TOKE
           assetCache.set(assetKey, pending);
           pending.catch(() => assetCache.delete(assetKey));
         }
-        return await sendPreparedResponse(req, res, await assetCache.get(assetKey));
+        // Cache representations by path only. Query strings cannot grow the cache
+        // or leak one request's immutable policy into a different URL.
+        const control = assetCacheControl(ASSETS[assetKey], search, 'public, max-age=0, must-revalidate');
+        return await sendPreparedResponse(req, res, await assetCache.get(assetKey), control);
       }
       const hasBody = !['GET', 'HEAD'].includes(req.method);
       const body = hasBody ? await readBody(req, path === '/api/a100/report' ? 1024 * 1024 : MAX_BODY) : undefined;

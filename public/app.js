@@ -299,11 +299,12 @@ function renderJobFilters() {
   $('#reset-job-filters').disabled = !state.user && !state.server && !state.group && !state.search && state.jobState === 'all';
 }
 function jobsForFilterCounts() {
-  const q = state.search.toLowerCase();
+  const q = state.search.trim().toLowerCase();
   const group = researchGroups.find(({name}) => name === state.group);
   return currentJobs().filter(job => (!state.user || job.user === state.user) && jobMatchesServer(job, state.server)
     && (!state.group || group?.members.includes(job.user))
-    && (!q || [job.name, job.user, displayUserName(job.user), job.id, job.target, jobIsPending(job) ? requestedNodeList(job) : displayNodeList(job.target), jobIsPending(job) ? displayNodeList(requestedNodeList(job)) : '']
+    && (!q || [job.name, job.user, displayUserName(job.user), job.id, job.target, jobIsPending(job) ? requestedNodeList(job) : displayNodeList(job.target), jobIsPending(job) ? displayNodeList(requestedNodeList(job)) : '',
+      jobIsPending(job) ? pendingReason(job).label : '']
       .some(value => String(value ?? '').toLowerCase().includes(q))));
 }
 function filteredJobs(all = jobsForFilterCounts()) {
@@ -375,7 +376,15 @@ function showJob(id){const j=jobs.find(j=>j.id===id);if(!j)return;openDialog(`<h
 function showDataInfo(){openDialog('<h2 id="dialog-title">Sample data</h2><p class="dialog-subtitle">This view uses a sample cluster snapshot.</p><div class="dialog-copy"><p>Node reports use <code>POST /api/report/node</code> and Slurm reports use <code>POST /api/report/slurm</code>.</p><p>The live dashboard displays reports received from the configured collectors. Sample data is provided separately for previewing the interface.</p><p>All nodes, job names, users, and metrics in this sample are fictional.</p></div>','DATA SOURCE');}
 document.querySelectorAll('[data-job-sort]').forEach(button => button.addEventListener('click', () => setJobSort(button.dataset.jobSort)));
 $('#show-groups')?.addEventListener('click',showGroups);
-$('#job-search').addEventListener('input',e=>{state.search=e.target.value;resetJobPage();renderJobs();});
+function updateJobSearch(event) {
+  // Composition may finish before or after the browser's final input event.
+  if (event.isComposing || state.search === event.target.value) return;
+  state.search = event.target.value;
+  resetJobPage();
+  renderJobs();
+}
+$('#job-search').addEventListener('input', updateJobSearch);
+$('#job-search').addEventListener('compositionend', updateJobSearch);
 $('#my-jobs').addEventListener('click', () => {
   if (!myUser) return chooseMyUser();
   state.user = state.user === myUser ? '' : myUser;
@@ -399,12 +408,19 @@ document.addEventListener('click', e => {
   const pool = e.target.closest('[data-pool-node]');
   if (pool) return showRules(pool.dataset.poolNode);
   const node = e.target.closest('[data-node]');
-  if (node) return showNode(node.dataset.node);
+  if (node) return showNode(node.dataset.node, node.dataset.detailGpu);
   const job = e.target.closest('[data-job]');
   if (job?.classList.contains('job-priority-button')) return showPriority(job.dataset.job);
   if (job) showJob(job.dataset.job);
 });
-document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)&&!$('#detail-dialog').open){e.preventDefault();$('#job-search').focus();$('#jobs').scrollIntoView({behavior:'smooth'});}});
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.isComposing
+    || document.activeElement.matches('input, textarea, select, [contenteditable]')
+    || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  $('#job-search').focus({preventScroll: true});
+  $('#jobs').scrollIntoView({block: 'start'});
+});
 mountIcons();
 if (document.modelContext?.registerTool) {
   const lifecycle = new AbortController();

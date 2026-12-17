@@ -23,9 +23,9 @@ function element(selector) {
         if (!listeners.has(name)) listeners.set(name, []);
         listeners.get(name).push(callback);
       },
-      dispatch(name, value) {
+      dispatch(name, value, options = {}) {
         if (value !== undefined) this.value = value;
-        for (const callback of listeners.get(name) || []) callback({target: this});
+        for (const callback of listeners.get(name) || []) callback({target: this, ...options});
       }
     });
   }
@@ -67,6 +67,20 @@ function report(queue, reportedNodes = ['devbox', 'server2', 'ubuntu', 'server4'
     slurm: {receivedAt: Date.now(), data: {sinfo: reportedNodes.map(name => ({name, state: 'MIXED'})), squeue: queue}}};
   evaluate(`liveState.snapshot = ${JSON.stringify(snapshot)}; normalizeSnapshot(liveState.snapshot); render();`);
 }
+
+// Localized input does not clear the table mid-composition. Both the raw
+// Slurm reason and the human-readable label can be found with padded text.
+report([job(1, 'mindw', '(Dependency)', 'PENDING', {req_gpus:0}), job(2, 'leejg', 'server2')]);
+assert.equal(evaluate('jobs[0].gpus'), '0');
+element('#job-search').dispatch('input', '감', {isComposing:true});
+assert.deepEqual(visibleIds(), ['1','2']);
+element('#job-search').dispatch('compositionend', '  민동욱  ');
+assert.deepEqual(visibleIds(), ['1']);
+for (const query of ['   Waiting for DEPENDENCY ', ' (Dependency) ']) {
+  element('#job-search').dispatch('input', query);
+  assert.deepEqual(visibleIds(), ['1']);
+}
+element('#job-search').dispatch('input', '');
 
 // Policy limits arrive through the same snapshot, including zero-cap pools.
 report([]);
@@ -144,6 +158,7 @@ assert.equal(evaluate('pendingPoolUsage("lg_s4_zuchi")'), '');
 assert.deepEqual(ruleRow('Server2','Editing'), ['2','3','1']);
 assert.deepEqual(ruleRow('Server4','R&amp;R'), ['1','4','3']);
 assert.match(ruleSection('Server4'), /0 \/ 2 unallocated/);
+assert.deepEqual(plain(evaluate("slurmCapacity(nodes.find(n => n.id === 'server4'))")), {total: 2, unallocated: 0});
 assert.match(ruleSection('Server4'), /NDMI \(GPU 0–1\).*1 \/ 2 with processes/);
 evaluate(`liveState.snapshot.nodes[3].receivedAt -= FRESHNESS_MS;
   liveState.snapshot.slurm.data.gpu_rules.pools.find(p=>p.qos==='lg_s2_editing').gpus=1;
@@ -672,15 +687,14 @@ assert.equal(cardUnallocated(evaluate(`(() => {
   const node = nodes.find(n => n.id === 'server2');
   return gpuBlockMarkup(node, {...node.gpus[1], error:'unavailable'});
 })()`)), false);
-assert.match(vacantCard, /<span class="gpu-card-header"><span class="gpu-job-index gpu-id">GPU 1<\/span><\/span>/);
+assert.match(vacantCard, /<span class="gpu-card-header"><span class="gpu-job-status idle-note">Unallocated<\/span><span class="gpu-job-index gpu-id">GPU 1<\/span><\/span>/);
 assert.match(vacantCard, /<span class="gpu-job-name gpu-job-placeholder" aria-hidden="true">&nbsp;<\/span>/);
-assert.match(vacantCard, /<span class="sr-only">No allocation reported<\/span>/);
-assert.doesNotMatch(vacantCard, /data-job=|gpu-job-id|gpu-job-user|gpu-job-status/);
+assert.doesNotMatch(vacantCard, /data-job=|gpu-job-id|gpu-job-user/);
 assert.ok(vacantCard.indexOf('gpu-job-placeholder') < vacantCard.indexOf('class="gpu-metrics"'));
 assert.equal(evaluate(`(() => {
   const node = nodes.find(n => n.id === 'server2');
   return gpuJobsMarkup(node, node.gpus[1]);
-})()`), '<span class="gpu-job-empty">No allocation reported</span>');
+})()`), '<span class="gpu-job-empty">Unallocated</span>');
 assert.match(evaluate(`(() => {
   const node = nodes.find(n => n.id === 'server2');
   return gpuBlockMarkup(node, {...node.gpus[1], error: 'unavailable'});
@@ -694,6 +708,7 @@ assert.equal([...sharedCard.matchAll(/>GPU 2<\/span>/g)].length, 1);
 assert.equal([...sharedCard.matchAll(/class="gpu-job-name"/g)].length, 2);
 assert.match(sharedCard, />Long training job 54901<\/span>/);
 assert.match(sharedCard, />Long training job 54902<\/span>/);
+assert.match(sharedCard, /class="gpu-more" data-node="server2" data-detail-gpu="2".*>\+1 more<\/button>/);
 assert.ok(sharedCard.lastIndexOf('class="gpu-job-name"') < sharedCard.indexOf('class="gpu-metrics"'));
 assert.equal([...sharedCard.matchAll(/role="meter"/g)].length, 2);
 evaluate('showJob("54901")');
@@ -714,7 +729,7 @@ assert.equal(cardUnallocated(idleMarkup()), false, 'Stale Slurm ownership is not
 // node report still contains process information for that job.
 evaluate("liveState.snapshot.slurm.receivedAt = Date.now(); liveState.snapshot.slurm.data.squeue = liveState.snapshot.slurm.data.squeue.filter(j => j.job_id !== '54901'); normalizeSnapshot(liveState.snapshot);");
 assert.doesNotMatch(idleMarkup(), /54901|ryujh/);
-assert.match(idleMarkup(), /No allocation reported/);
+assert.match(idleMarkup(), /Unallocated/);
 assert.equal(cardOccupied(idleMarkup()), false, 'Ending an idle job clears the card highlight');
 
 // Model badges describe reported hardware, independently of reservations or
@@ -731,7 +746,7 @@ const renderFullNode = (code = '') => {
 };
 const renderedBadge = () => {
   const html = element('#node-grid').innerHTML;
-  const match = html.match(/<span class="node-model-badge"[^>]*>([^<]*)<\/span>/);
+  const match = html.match(/<span class="node-model-badge"[^>]*>([^<]*)(?:<span class="node-unallocated"> · \d+ unallocated<\/span>)?<\/span>/);
   assert.ok(match, 'Reported GPU model and count must render in the header');
   assert.doesNotMatch(html, /class="state-badge|class="node-model"/);
   return match[1];
@@ -802,6 +817,8 @@ for (const [reason, code] of [
   ['one free GPU', 'liveState.snapshot.slurm.data.squeue[0].gpu_allocations[0].gres_indices = [0, 1, 2]'],
   ['process activity alone', `liveState.snapshot.slurm.data.squeue[0].gpu_allocations = [];
     liveState.snapshot.nodes[0].data.gpus.forEach(g => {g.gpu_utilization = 100; g.vram_total_used_mb = 49152; g.processes = [{pid: g.id + 1, slurm_job_id: '61000', username: 'mindw'}];})`],
+  ['failed idle card', 'liveState.snapshot.slurm.data.squeue = []; liveState.snapshot.nodes[0].data.gpus[1].collection_error = "unavailable"'],
+  ['drained node', 'liveState.snapshot.slurm.data.sinfo[0].state = "MIXED+DRAIN"; liveState.snapshot.slurm.data.squeue = []'],
   ['duplicate device map', 'liveState.snapshot.nodes[0].data.gpus[1].slurm_gres_index = 2'],
   ['missing device map', 'delete liveState.snapshot.nodes[0].data.gpus[1].slurm_gres_index'],
   ['negative device map', 'liveState.snapshot.nodes[0].data.gpus[1].slurm_gres_index = -1'],
@@ -817,6 +834,9 @@ for (const [reason, code] of [
 ]) {
   renderFullNode(code);
   assert.equal(renderedBadge(), 'A6000 × 4', reason);
+  const summary = element('#node-grid').innerHTML.match(/class="node-unallocated"> · (\d+) unallocated/);
+  const counts = {'one free GPU': '1', 'process activity alone': '0', 'pending job': '4', 'completed job': '4'};
+  assert.equal(summary?.[1], counts[reason], reason);
   if (reason === 'failed refresh') {
     assert.match(element('#node-grid').innerHTML, /Last reported · Live status unavailable/);
     assert.match(element('#node-grid').innerHTML, /data-source="last-allocation"/);

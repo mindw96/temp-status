@@ -1,7 +1,7 @@
 import {A100_KEY, A100_MAX_BODY, validateA100Report, a100Snapshot} from './a100.js';
 import {normalizeFunJobs, funJobsSnapshot} from './fun-jobs.js';
 import {normalizeSbatchRankings, sbatchRankingsSnapshot} from './sbatch-rankings.js';
-// Site assets are embedded by scripts/build.mjs. Reports remain in D1.
+import {ASSETS, assetPath, assetCacheControl} from './static-assets.mjs';
 const MAX_BODY=8*1024*1024;
 // The Baro rental has ended. Ignore retained reports and refuse further updates
 // for its canonical identity while keeping other cloud collectors supported.
@@ -253,10 +253,10 @@ if (readRoutes.has(route)) {
 }
 if(route.startsWith('/api/'))return json({error:'not_found'},404);
 if(request.method!=='GET'&&request.method!=='HEAD')return new Response('Method not allowed',{status:405});
-const asset=ASSETS[route==='/'?'/index.html':route==='/a100'||route==='/a100/'?'/a100.html':route];
+const asset = ASSETS[assetPath(route)];
 if(!asset)return new Response('Not found',{status:404});
 const body = request.method === 'HEAD' ? null : asset.type === 'image/png'
   ? Uint8Array.from(atob(asset.body), c => c.charCodeAt(0))
   : asset.body;
-return new Response(body,{headers:{'Content-Type':asset.type,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/packages/pretendard/dist/web/variable/woff2-dynamic-subset/; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com"}});
+return new Response(body,{headers:{'Content-Type':asset.type,'Cache-Control':assetCacheControl(asset, url.search),'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/packages/pretendard/dist/web/variable/woff2-dynamic-subset/; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com"}});
 }};

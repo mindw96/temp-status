@@ -81,5 +81,89 @@ await advance(1);
 rankings.hide(false);
 assert.match(status.textContent, /Updates are delayed/);
 assert.equal(rankings.requests.length, 2);
+
+// A successful rental snapshot with no report is distinct from failed transport,
+// a stale report, an unhealthy section, or a fresh report with zero running jobs.
+rankings.hide(true);
+let rentalSnapshot = {server_time:iso(Date.now()), received_at:null, stale:true, report:null};
+const rental = page('a100', () => rentalSnapshot);
+const connection = rental.node('#a100-connection'), summary = rental.node('#a100-summary');
+const jobs = rental.node('.a100-jobs'), grid = rental.node('#a100-job-cards');
+const search = rental.node('#a100-search'), active = rental.node('#a100-active-count');
+assert.equal(connection.dataset.state, 'loading');
+await advance(0);
+assert.equal(connection.textContent, 'No current report · Available during rental periods');
+assert.equal(summary.hidden, true);
+assert.equal(jobs.hidden, true);
+assert.equal(active.textContent, '—');
+rentalSnapshot = null;
+await advance(30_000);
+assert.match(connection.textContent, /HTTP 503/);
+assert.doesNotMatch(connection.textContent, /rental|stale/);
+const freshRental = () => {
+  const time = iso(Date.now());
+  return {server_time:time, received_at:time, stale:false, report:{
+    schema_version:1, collected_at:time, jobs_collected_at:time, errors:[],
+    quota:{gpu_used:3, gpu_limit:8, collected_at:time},
+    storage:{used_bytes:1024 ** 3, limit_bytes:2 * 1024 ** 3, collected_at:time},
+    jobs:[
+      {name:'train', owner:'mindw', status:'Running', reason:'ImagePullBackOff',
+        gpus:[{collected_at:time, utilization_pct:23, memory_used_mib:256, memory_total_mib:1024}]},
+      {name:'test', owner:'kangjh', status:'Running'},
+      {name:'old', owner:'mindw', status:'Succeeded'}
+    ]
+  }};
+};
+rentalSnapshot = freshRental();
+await advance(60_000);
+assert.equal(connection.hidden, true);
+assert.equal(summary.hidden, false);
+assert.equal(jobs.hidden, false);
+assert.match(summary.innerHTML, /Lab GPU quota.*>5 .*remaining/);
+assert.match(summary.innerHTML, /Requested \/ limit.*3 \/ 8/);
+assert.match(summary.innerHTML, /Free GPUs across the cluster may differ/);
+assert.match(summary.innerHTML, /width:50%;--a100-hue:/);
+assert.equal(active.textContent, '2');
+assert.doesNotMatch(grid.innerHTML, /Running|old|--a100-hue/);
+assert.match(grid.innerHTML, /retry the image download/);
+assert.match(grid.innerHTML, /23%.*25%/);
+search.compositionstart();
+search.input({target:{value:'ㅁ'},isComposing:true});
+search.input({target:{value:'미'}});
+assert.equal(active.textContent, '2');
+search.compositionend({target:{value:' 민동욱 '}});
+assert.equal(active.textContent, '1 / 2');
+assert.match(grid.innerHTML, /train/);
+assert.doesNotMatch(grid.innerHTML, />test</);
+search.input({target:{value:'  TEST '}});
+assert.match(grid.innerHTML, />test</);
+search.input({target:{value:'   '}});
+assert.equal(active.textContent, '2');
+rentalSnapshot = freshRental();
+rentalSnapshot.report.quota.gpu_used = 8;
+await advance(30_000);
+assert.match(summary.innerHTML, />0 .*remaining/);
+rentalSnapshot = freshRental();
+rentalSnapshot.report.errors = ['quota_unavailable'];
+await advance(30_000);
+assert.match(summary.innerHTML, /Lab quota is unavailable/);
+assert.doesNotMatch(summary.innerHTML, />5 .*remaining|3 \/ 8/);
+assert.equal(active.textContent, '2');
+rentalSnapshot = freshRental();
+rentalSnapshot.report.collected_at = iso(Date.now() - 181_000);
+await advance(30_000);
+assert.match(connection.textContent, /report is stale/);
+assert.match(summary.innerHTML, /Lab quota data is stale/);
+assert.equal(active.textContent, '—');
+assert.doesNotMatch(grid.innerHTML, /23%|25%/);
+rentalSnapshot = null;
+await advance(30_000);
+assert.match(connection.textContent, /HTTP 503.*last received report/);
+rentalSnapshot = {server_time:iso(Date.now()), received_at:null, stale:true, report:null};
+await advance(60_000);
+assert.equal(connection.dataset.state, 'empty');
+assert.equal(grid.innerHTML, '');
+assert.equal(summary.innerHTML, '');
+rental.hide(true);
 mock.timers.reset();
-console.log('PASS: A100 unavailable vs zero, retry after tab resume, and cached rankings across KST midnight.');
+console.log('PASS: A100 rental, errors, quota, GPU freshness, Korean search, tab resume and rankings across KST midnight.');

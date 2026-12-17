@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import worker from '../dist/server/index.js';
 import {localDB} from './local-db.mjs';
 const storage=localDB(),queries=[];
@@ -353,5 +354,39 @@ assert.deepEqual(DB.raw.prepare('SELECT * FROM gpu_history').all(),oldHistory);
 assert.ok(queries.every(sql=>/\breports\b/.test(sql)));
 
 if(process.argv[2]){const real=JSON.parse(readFileSync(process.argv[2],'utf8'));assert.equal((await call('/api/report/node','POST',real.node,reportHeaders)).status,200);assert.equal((await call('/api/report/slurm','POST',real.slurm,reportHeaders)).status,200);snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();assert.equal(snapshot.slurm.data.squeue.length,real.slurm.squeue.length);assert.equal(snapshot.nodes.find(n=>n.data.server_name===real.node.server_name).data.gpus.length,real.node.gpus.length);console.log('Real agent fixture: both reports accepted and retrieved.');}
-assert.equal((await call('/')).status,200);assert.equal((await call('/api/unknown')).status,404);
+assert.equal((await call('/api/unknown')).status,404);
+// Verify both emitted pages against the bytes each asset URL actually serves.
+for (const [page, file] of [['/', '/index.html'], ['/a100/', '/a100.html']]) {
+  const response = await call(page);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-cache');
+  const markup = await response.text();
+  assert.equal(markup, readFileSync('dist' + file, 'utf8'));
+  assert.equal(markup.replace(/\?v=[a-f0-9]{32}/g, ''), readFileSync('public' + file, 'utf8'));
+  const links = [...markup.matchAll(/(?:src|href)="([^"]+\.(?:css|js)(?:\?[^"]*)?)"/g)];
+  assert.ok(links.length > 0);
+  for (const [, link] of links) {
+    const {pathname, search} = new URL(link, 'https://local.test' + page);
+    const current = await call(pathname + search);
+    assert.equal(current.status, 200, link);
+    assert.equal(current.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+    const bytes = Buffer.from(await current.arrayBuffer());
+    assert.deepEqual(bytes, readFileSync('public' + pathname));
+    assert.equal(search, '?v=' + createHash('sha256').update(bytes).digest('hex').slice(0, 32));
+    const head = await call(pathname + search, 'HEAD');
+    assert.equal(head.headers.get('Cache-Control'), current.headers.get('Cache-Control'));
+    assert.equal(await head.text(), '');
+    for (const suffix of ['', '?v=stale', search + '&v=stale']) {
+      const fallback = await call(pathname + suffix);
+      assert.equal(fallback.status, 200);
+      assert.equal(fallback.headers.get('Cache-Control'), 'no-cache');
+      assert.deepEqual(Buffer.from(await fallback.arrayBuffer()), bytes);
+    }
+  }
+}
+for (const path of ['/design-vapple.css', '/design-vapple-a100.css', '/design-vtoss.css',
+  '/design-vtoss-a100.css', '/fun-jobs.css', '/fun-jobs.js']) {
+  assert.equal((await call(path)).status, 404);
+  assert.equal(existsSync('dist' + path), false);
+}
 console.log('PASS: authentication, input validation, Slurm CPU/RAM allocation ingestion and zero/missing/invalid values, bounded GPU job names, empty jobs, zero vs missing metrics, storage update, cloud GPU normalization and coexistence, retired rental exclusion and ingestion rejection, no history I/O, UTC quota recovery, failure handling, assets.');
