@@ -494,7 +494,8 @@ function priorityMarkup(id) {
   const factors = job.raw.priority_factors;
   const keys = Object.keys(priorityLabels);
   const complete = score > 0 && factors && keys.every(key => Number.isSafeInteger(factors[key]));
-  const entries = complete ? keys.filter(key => factors[key] !== 0) : [];
+  const labPolicy = liveState.snapshot.slurm.data.priority_policy === 'labgpu24_v1';
+  const entries = complete ? keys.filter(key => factors[key] !== 0 || (labPolicy && key === 'age')) : [];
   const points = score.toLocaleString('en-US');
   const heading = `<h2 id="dialog-title">Priority breakdown</h2>
     <p class="dialog-subtitle">Job ${esc(id)} · ${esc(job.partition)} · ${esc(displayUserName(job.user))}</p>
@@ -508,9 +509,18 @@ function priorityMarkup(id) {
   }
   const sum = entries.reduce((total, key) => total + factors[key], 0);
   const rows = entries.map(key => {
-    const [name, description] = priorityLabels[key];
+    let [name, description] = priorityLabels[key];
+    if (labPolicy && key === 'site') {
+      name = 'GPU allocation history';
+      description = 'Only this user’s GPU allocation time on this server counts. Each hour’s weight halves every 24 hours. The lookback is 28 days.';
+    }
+    if (labPolicy && key === 'age') {
+      description = 'Up to 1,000 points over 7 days of eligible waiting. Time blocked by dependencies may not count.';
+    }
     const value = factors[key].toLocaleString('en-US', {signDisplay:'always'});
-    return `<div><dt>${name}<span>${description}</span></dt><dd>${value}</dd></div>`;
+    const formula = labPolicy && key === 'site'
+      ? '<span class="score-formula">10,000 ÷ (1 + weighted GPU-hours ÷ 24)</span><span>24 weighted GPU-hours give 5,000 points.</span>' : '';
+    return `<div><dt>${name}<span>${description}</span>${formula}</dt><dd>${value}</dd></div>`;
   }).join('');
   const rounding = sum === score ? '' : score === 1 && sum < 1
     ? '<p class="priority-note">Slurm applies a minimum priority of 1 to this weighted score.</p>'

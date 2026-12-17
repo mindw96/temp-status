@@ -148,7 +148,10 @@ if(!Array.isArray(payload.sinfo)||!Array.isArray(payload.squeue)||payload.sinfo.
     if (factors) out.priority_factors = factors;
   }
   return out;
-});return{sinfo,squeue,...(payload.fun_jobs !== undefined ? {fun_jobs:normalizeFunJobs(payload.fun_jobs)} : {}),...(payload.sbatch_rankings !== undefined ? {sbatch_rankings:normalizeSbatchRankings(payload.sbatch_rankings)} : {}),...(payload.gpu_rules !== undefined ? {gpu_rules:gpuRules(payload.gpu_rules)} : {})};}
+});
+return {sinfo, squeue,
+  ...(payload.priority_policy === 'labgpu24_v1' ? {priority_policy:'labgpu24_v1'} : {}),
+  ...(payload.fun_jobs !== undefined ? {fun_jobs:normalizeFunJobs(payload.fun_jobs)} : {}),...(payload.sbatch_rankings !== undefined ? {sbatch_rankings:normalizeSbatchRankings(payload.sbatch_rankings)} : {}),...(payload.gpu_rules !== undefined ? {gpu_rules:gpuRules(payload.gpu_rules)} : {})};}
 // Cloud collectors report a different envelope; normalize it into an isolated
 // node record without importing commands or unrelated scheduler identities.
 function validateCloudNode(payload) {

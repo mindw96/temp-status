@@ -277,7 +277,9 @@ report([job(42,'alice','(Priority)','PD',{priority:2791,priority_factors:factors
 assert.match(element('#job-rows').innerHTML, /job-priority-button" data-job="42"/);
 evaluate('showPriority("42")');
 assert.match(element('#dialog-content').innerHTML,/2,791.*Site policy.*\+2,746.*Waiting time.*\+45/s);
-assert.doesNotMatch(element('#dialog-content').innerHTML,/Nice adjustment|rounded/);
+assert.doesNotMatch(element('#dialog-content').innerHTML,/Nice adjustment|rounded|weighted GPU-hours/);
+evaluate('liveState.snapshot.slurm.data.priority_policy="labgpu24_v1"');
+assert.match(evaluate('priorityMarkup("42")'), /GPU allocation history.*weighted GPU-hours.*\+2,746.*1,000 points over 7 days.*\+45/s);
 report([job(42,'alice','(Priority)','PD',{priority:2788,priority_factors:{...factors,nice:-2}})]);
 assert.match(evaluate('priorityMarkup("42")'), /Nice adjustment.*-2.*rounded/s);
 report([job(42,'alice','(Priority)','PD',{priority:9})]);

@@ -557,6 +557,30 @@ def _pending_priorities():
     return rows
 
 
+def _has_labgpu24_policy(config):
+    """Recognize the reviewed policy only. Never publish Slurm config data."""
+    expected = {
+        "prioritytype": "priority/multifactor", "prioritysitefactorplugin": "site_factor/labgpu24",
+        "priorityweightage": "1000", "prioritymaxage": "7-00:00:00", "priorityweightfairshare": "0",
+    }
+    found = {}
+    try:
+        with config.open(encoding="utf-8") as stream:
+            for line in stream:
+                setting = line.partition("#")[0].strip()
+                if re.match(r"(?i)^include\s", setting):
+                    return False
+                key, _, value = setting.partition("=")
+                key = key.strip().lower()
+                if key in expected:
+                    if key in found:
+                        return False
+                    found[key] = value.strip()
+    except (OSError, UnicodeError):
+        return False
+    return found == expected
+
+
 def install_slurm_job_requests(module, kind):
     """Fill requests in one bulk query, including jobs beyond the source's cap."""
     if kind != "slurm" or not callable(getattr(module, "run_slurm_json", None)):
@@ -567,6 +591,8 @@ def install_slurm_job_requests(module, kind):
     def build_payload():
         nonlocal priorities, next_query
         payload = original_build_payload()
+        if isinstance(payload, dict):
+            payload.pop("priority_policy", None)
         jobs = payload.get("squeue") if isinstance(payload, dict) else None
         if not isinstance(jobs, list) or not jobs:
             return payload
@@ -615,6 +641,8 @@ def install_slurm_job_requests(module, kind):
         if pending and now >= next_query:
             next_query = now + 15
             priorities = _pending_priorities()
+        if pending and _has_labgpu24_policy(Path(os.environ.get("SLURM_CONF") or "/etc/slurm/slurm.conf")):
+            payload["priority_policy"] = "labgpu24_v1"
         for job, key in pending:
             match = priorities.get(key)
             if match and match[0] == job["priority"]:

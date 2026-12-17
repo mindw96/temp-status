@@ -159,8 +159,12 @@ const factorCases = [
 ];
 const factorJobs = factorCases.map(([job_state, priority, priority_factors], index) =>
   ({job_id: String(index + 1), job_state, priority, priority_factors}));
-assert.equal((await call('/api/report/slurm', 'POST', {sinfo: [], squeue: factorJobs}, reportHeaders)).status, 200);
-const storedFactors = (await readMain()).slurm.data.squeue;
+assert.equal((await call('/api/report/slurm', 'POST', {sinfo: [], squeue: factorJobs, priority_policy: 'labgpu24_v1'}, reportHeaders)).status, 200);
+const factorReport = (await readMain()).slurm.data;
+assert.equal(factorReport.priority_policy, 'labgpu24_v1');
+const storedFactors = factorReport.squeue;
+assert.equal((await call('/api/report/slurm', 'POST', {sinfo: [], squeue: [], priority_policy:'unknown'}, reportHeaders)).status, 200);
+assert.equal((await readMain()).slurm.data.priority_policy, undefined);
 assert.deepEqual(storedFactors.map(job => job.priority_factors), factorCases.map(row => row[3]));
 assert.ok(storedFactors.slice(7).every(job => job.priority === 2791));
 // Optional policy errors must not interrupt ordinary scheduler reporting.

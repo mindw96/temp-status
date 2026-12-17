@@ -255,6 +255,23 @@ assert [job.get('priority') for job in identity_result['squeue']] == [0, None, 1
 for invalid in (None, True, -1, 1.5, '123', 4294967294, optional(7, present=False), optional(7, infinite=True)):
     assert 'priority' not in bridge.slurm_job_request({'job_state': ['PENDING'], 'priority': invalid})
 
+# Display only the known formula and fall back safely on different controllers.
+with tempfile.TemporaryDirectory() as tmp:
+    config = Path(tmp) / "slurm.conf"
+    assert not bridge._has_labgpu24_policy(config)
+    text = """PriorityType=priority/multifactor
+PriorityWeightFairShare=0
+PrioritySiteFactorPlugin=site_factor/labgpu24
+PriorityWeightAge=1000
+PriorityMaxAge=7-00:00:00 # eligible queue time
+"""
+    config.write_text(text)
+    assert bridge._has_labgpu24_policy(config)
+    for modified in (text.replace("labgpu24", "other"), text.replace("1000", "500"),
+                     text + "Include /etc/other.conf", text + "PriorityWeightAge=999"):
+        config.write_text(modified)
+        assert not bridge._has_labgpu24_policy(config)
+
 # sprio returns scalar IDs for array tasks. Use only the raw record selected
 # by the displayed ID, even when an array parent has exactly the same score.
 points = dict(age=4, association=0, fairshare=0, job_size=0, partition=0,
