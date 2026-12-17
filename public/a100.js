@@ -74,8 +74,8 @@
     let fill = '';
     if (valid) {
       const blend = (start, end) => Math.max(0, Math.min(1, (value - start) / (end - start)));
-      const hue = storage ? `;--a100-hue:${140 - 108 * blend(25,35) - 32 * blend(65,75)}` : '';
-      fill = `<span style="width:${value}%${hue}"></span>`;
+      const hue = 140 - 108 * blend(25,35) - 32 * blend(65,75);
+      fill = `<span style="width:${value}%;--a100-hue:${hue}"></span>`;
     }
     return `<span class="a100-meter${storage ? ' a100-storage-meter' : ''}"${valid ? ` role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"` : ' aria-hidden="true"'}>${fill}</span>`;
   }

@@ -100,12 +100,14 @@
   .allocation-meter, .storage-meter, .gpu-job-row .gpu-meter, .a100-meter {
     height: 5px; border-radius: 100px; overflow: hidden; background: var(--meter-track);
   }
-  :is(.allocation-meter, .storage-meter) > span {
+  :is(.allocation-meter, .storage-meter, .gpu-job-row .gpu-meter) > span {
     --h: calc(140 - 1.4 * var(--usage-pct));
     display: block; height: 100%; border-radius: inherit;
     background: linear-gradient(90deg, hsl(var(--h) 85% 45%), hsl(var(--h) 85% 50%));
   }
-  .gpu-job-row:is(.unallocated,.is-offline) .gpu-meter { background: transparent }
+  .gpu-job-row:is(.unallocated,.is-offline) .gpu-meter {
+    &, & > span { background: transparent }
+  }
   .gpu-jobs-summary { padding: 0 var(--inset) var(--inset); border: 0; container-type: inline-size }
   .gpu-jobs-caption { margin: 8px 0 0 }
   .live-node .gpu-job-row.gpu-block, .a100-gpu {

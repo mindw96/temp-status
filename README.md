@@ -206,7 +206,7 @@ Job 상세창의 **Requested CPUs**와 **Requested RAM**은 Slurm 요청량입�
 
 GPU `vram_percent`는 프로세스 메모리의 합계이며 전체 VRAM이 아닙니다. 화면은 `vram_total_used_mb / vram_total_mb`를 사용합니다. 저장·표시 단위는 원래 바이트 계산에 맞춰 MiB/GiB로 해석합니다. `vram_utilization`을 메모리 용량 점유율로 쓰지 않습니다.
 
-GPU 카드에는 작업 ID, 사용자, 작업명, GPU 번호와 사용량이 표시됩니다. UTIL과 VRAM 막대는 사용량에 따라 연한 파랑에서 진한 파랑으로 이어집니다. 디스크는 기존 색상을 사용합니다. My Jobs에서 설정한 계정의 Slurm 할당은 2px 테두리로 표시합니다.
+GPU 카드에는 작업 ID, 사용자, 작업명, GPU 번호와 사용량이 표시됩니다. UTIL과 VRAM 막대는 각 테마의 기존 사용률 색상을 따릅니다. Modern은 초록·주황·빨강으로, Classic은 초록에서 빨강까지 연속으로 변합니다. My Jobs에서 설정한 계정의 Slurm 할당은 2px 테두리로 표시합니다.
 
 서버별 **Unallocated**는 현재 보고된 Slurm 관리 GPU 중 할당과 관측된 프로세스가 모두 없는 장치 수입니다. Server4의 NDMI 전용 0·1번은 물리 GPU 수에는 포함하고 미할당 집계에서는 제외합니다. Slurm 상태, 장치 매핑이나 수집 결과가 불확실하면 숫자를 생략합니다. 미할당 수는 작업 시작 가능 수를 보장하지 않습니다.
 

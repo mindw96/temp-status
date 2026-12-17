@@ -6,7 +6,11 @@
   .node-header { gap: 7px; flex-wrap: nowrap }
   .node-heading { flex-shrink: 0 }
   .node-model-badge { padding-inline: 8px; max-width: 61% }
-  @container (max-width: 394px) {
+  @container (min-width: 366px) and (max-width: 394px) {
+    .node-header, .node-heading, .node-status-line { gap: 5px }
+    .node-model-badge { padding-inline: 5px }
+  }
+  @container (width < 366px) {
     .node-summary[data-node] { display: grid; grid-template-columns: auto 1fr; align-items:center; column-gap: 3px }
     .node-header { display: contents }
     .node-address { margin: 0 }
@@ -36,8 +40,6 @@
   #jobs .jobs-table :is(td, th):first-child { padding-left: 14px }
 }
 @media (min-width: 1024px) {
-  #main { max-width: 1880px; padding-inline: clamp(16px, 1.5vw, 28px) }
-  .node-grid { gap: clamp(10px, 1vw, 18px) }
   #nodes .live-node { --inset: clamp(10px, 1vw, 18px) }
   .live-node :is(.node-summary,.gpu-jobs-summary) { padding-inline: var(--inset) }
 }

@@ -2,7 +2,6 @@
 :root{
   color-scheme:light;
   --font:'Noto Sans','Noto Sans KR',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
-  --gpu-fill:linear-gradient(90deg,#94cafa,#4e9bfb 48%,#1455cd);
   --page-bg:#fff;
   --server-surface:#f6f6f6;
   --server-surface-hover:#f0f0f0;
@@ -22,7 +21,6 @@
   -webkit-font-smoothing:antialiased;
 }
 :root[data-theme='dark']{
-  --gpu-fill:linear-gradient(90deg,#b7deff,#71b5ff 48%,#387bfa);
   color-scheme:dark;
   --page-bg:#0b0d18;
   --server-surface:transparent;
@@ -162,9 +160,7 @@ section[id]{scroll-margin-top:24px}
 :root:not([data-theme='dark']) .gpu-metric-label{color:#5d6066}
 .gpu-metric-value{display:contents}
 .gpu-meter,.storage-meter{display:block;min-width:16px;height:4px;border-radius:100px;overflow:hidden;background:var(--meter-track)}
-.gpu-meter>span,.storage-meter>span{display:block;height:100%;border-radius:inherit}
-.gpu-meter>span{background:var(--gpu-fill)}
-.storage-meter>span{background:linear-gradient(90deg,hsl(var(--usage-meter-hue),80%,44%),hsl(var(--usage-meter-hue),85%,50%))}
+.gpu-meter>span,.storage-meter>span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,hsl(var(--usage-meter-hue),80%,44%),hsl(var(--usage-meter-hue),85%,50%))}
 .gpu-job-row.unallocated .gpu-meter,.gpu-job-row.unallocated .gpu-meter>span,.gpu-job-row.is-offline .gpu-meter{background:transparent}
 .gpu-metric strong{text-align:right;font-weight:400;color:var(--link)}
 .gpu-memory{grid-column:1/-1;min-height:1.4em;text-align:right;white-space:nowrap;color:var(--text-secondary)}
