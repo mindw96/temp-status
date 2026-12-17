@@ -4,6 +4,7 @@ import {brotliDecompressSync, gunzipSync} from 'node:zlib';
 // Read-only capacity estimate from the actual encoded response body. This does
 // not access Render billing or count HTTP/TLS headers, assets, or collector ACKs.
 const url = new URL('/api/snapshot', process.argv[2] || 'https://temp-status.onrender.com');
+const refreshSeconds = 15;
 const viewers = Number(process.argv[3] || 25);
 if (url.protocol !== 'https:' || url.username || url.password
   || !Number.isInteger(viewers) || viewers < 1 || viewers > 10000) {
@@ -39,8 +40,8 @@ console.log(JSON.stringify({
   reportingNodes: snapshot.nodes.length,
   gpuCount: snapshot.nodes.reduce((sum, node) => sum + node.data.gpus.length, 0),
   slurmJobs: snapshot.slurm?.data.squeue.length ?? null,
-  assumptions: {viewers, days: 30, refreshSeconds: 30, constantPayloadSize: true},
-  snapshotBodyGBPerMonth: {eightHoursPerDay: monthlyGB(8, 30), allDay: monthlyGB(24, 30)},
+  assumptions: {viewers, days: 30, refreshSeconds, constantPayloadSize: true},
+  snapshotBodyGBPerMonth: {eightHoursPerDay: monthlyGB(8, refreshSeconds), allDay: monthlyGB(24, refreshSeconds)},
   alternative120SecondPollingGBAllDay: monthlyGB(24, 120),
   billingUsageChecked: false,
   note: 'Estimate only. Add HTTP overhead, collector responses, assets, manual refreshes, bots, and other workspace services. Check Render Billing for actual usage.'

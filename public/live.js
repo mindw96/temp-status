@@ -1,7 +1,8 @@
 'use strict';
 const demoData = {nodes: structuredClone(nodes), jobs: structuredClone(jobs), partitions: structuredClone(partitionMeta)};
 const demoRender = {nodes: renderNodes, node: showNode, job: showJob, dataInfo: showDataInfo};
-const REFRESH_INTERVAL_MS = 30000, DELAYED_MS = 90000, FRESHNESS_MS = 180000, MANUAL_COOLDOWN_MS = 5000;
+const REFRESH_INTERVAL_MS = 15000, DELAYED_MS = 90000, FRESHNESS_MS = 180000, MANUAL_COOLDOWN_MS = 5000;
+const REFRESH_INTERVAL_TEXT = `${REFRESH_INTERVAL_MS / 1000} seconds`;
 const REQUEST_RETRIES_MS = [15000, 30000, 60000, 120000, 300000];
 const QUOTA_RETRY_MIN_MS = 120000, QUOTA_RETRY_MAX_MS = 300000;
 const JOBS_PER_PAGE = 10;
@@ -127,7 +128,7 @@ function renderConnection() {
     const status = lastKnown(last) ? 'Last known data' : 'Live data is unavailable';
     const retry = liveState.loading ? 'Retrying…' : `Next retry ${timeText(liveState.nextAttemptAt + liveState.clockOffset)}.`;
     message = `${liveState.error} ${status}${last === null ? '' : ' · Last received ' + clockText(last)}. ${retry}`;
-  } else if (snap && !hasData) message = 'Waiting for collectors. This dashboard checks for reports every 30 seconds.';
+  } else if (snap && !hasData) message = `Waiting for collectors. This dashboard checks for reports every ${REFRESH_INTERVAL_TEXT}.`;
   connectionStatus.textContent = message;
   connectionStatus.hidden = !message;
   connectionStatus.classList.toggle('refresh-failed', !!liveState.error);
@@ -153,7 +154,7 @@ function renderRefreshControl() {
   const remaining = liveState.lastAttemptAt === null ? 0 : Math.max(0, liveState.lastAttemptAt + MANUAL_COOLDOWN_MS - Date.now());
   button.disabled = liveState.loading || remaining > 0;
   label.textContent = liveState.loading ? 'Refreshing…' : 'Refresh Now';
-  button.title = liveState.loading ? 'A refresh is in progress.' : remaining > 0 ? 'Please wait 5 seconds between refreshes.' : 'Fetch the latest reports now. Automatically refreshes every 30 seconds.';
+  button.title = liveState.loading ? 'A refresh is in progress.' : remaining > 0 ? 'Please wait 5 seconds between refreshes.' : `Fetch the latest reports now. Automatically refreshes every ${REFRESH_INTERVAL_TEXT}.`;
   if (!document.hidden && !liveState.loading && remaining > 0) refreshControlTimer = setTimeout(renderRefreshControl, remaining);
 }
 // GPU indices from Slurm GRES do not necessarily match NVML device indices.
@@ -750,7 +751,7 @@ function jobDetailMarkup(id) {
   return `<h2 id="dialog-title">${esc(j.name)}</h2><p class="dialog-subtitle">Job ${esc(j.id)} · ${esc(displayUserName(j.user))}${slurmFresh ? '' : ' · Slurm data stale'}</p><dl class="detail-grid">${pendingReasonDetail(j)}${detailItem('State', stateLabels[j.state] || j.state)}${detailItem('Partition', j.partition)}${detailItem('Requested GPUs', j.gpus)}${detailItem('Slurm allocated GPUs', j.state === 'PENDING' ? 'Not allocated yet' : j.raw.alloc_gpus || 'Not reported')}${runtimeDetails(j, liveState.snapshot?.slurm?.receivedAt)}${j.state === 'PENDING' ? '' : detailItem('Assigned nodes', displayNodeList(j.target))}${priority ? detailItem('Slurm priority', priority) : ''}${j.state === 'PENDING' ? detailItem('Requested nodes', displayNodeList(requestedNodeList(j)) || 'Not specified') : ''}${detailItem('Requested CPUs', j.raw.req_cpus || 'Not reported')}${detailItem('Requested RAM', requestedRam(j.raw))}${detailItem('Allocated GPU devices', slurmFresh ? mappedDevices || (j.state === 'PENDING' ? 'Not allocated yet' : 'Device mapping unavailable') : 'Unavailable while Slurm data is stale')}${detailItem('GPUs with observed processes', slurmFresh ? observed.length ? `${observed.length} ${observed.length === 1 ? 'GPU' : 'GPUs'} · ${observed.join(', ')}` : 'No current process match' : 'Unavailable while Slurm data is stale')}${detailItem('Slurm report received at', clockText(liveState.snapshot?.slurm?.receivedAt))}</dl>`;
 }
 showDataInfo = function() {
-  openDialog('<h2 id="dialog-title">Collector connection</h2><p class="dialog-subtitle">Live reports from your node and Slurm collectors.</p><div class="dialog-copy"><p>Node reports arrive at <code>POST /api/report/node</code> and Slurm reports at <code>POST /api/report/slurm</code>, authenticated with the collectors\' reporting token.</p><p>The dashboard updates every 30 seconds while this tab is visible. Background tabs pause updates and refresh on return. Reports older than 3 minutes are marked stale. Failed refreshes retain the last received reports with stale status. Missing metrics are shown as unavailable rather than zero. During a daily database limit, automatic retries are spaced up to 5 minutes apart; Refresh Now checks immediately, with at least 5 seconds between requests.</p><p>GPU owners come from Slurm device allocations and each node\'s verified device mapping. Cards show the allocated user and job even without GPU processes; utilization and VRAM remain measured values. When allocation information is unavailable, process matches are explicitly labeled as observed.</p><p>Standalone cloud nodes show GPU users and process counts independently of the lab Slurm queue.</p></div>', 'DATA SOURCE');
+  openDialog(`<h2 id="dialog-title">Collector connection</h2><p class="dialog-subtitle">Live reports from your node and Slurm collectors.</p><div class="dialog-copy"><p>Node reports arrive at <code>POST /api/report/node</code> and Slurm reports at <code>POST /api/report/slurm</code>, authenticated with the collectors' reporting token.</p><p>The dashboard updates every ${REFRESH_INTERVAL_TEXT} while this tab is visible. Background tabs pause updates and refresh on return. Reports older than 3 minutes are marked stale. Failed refreshes retain the last received reports with stale status. Missing metrics are shown as unavailable rather than zero. During a daily database limit, automatic retries are spaced up to 5 minutes apart; Refresh Now checks immediately, with at least 5 seconds between requests.</p><p>GPU owners come from Slurm device allocations and each node's verified device mapping. Cards show the allocated user and job even without GPU processes; utilization and VRAM remain measured values. When allocation information is unavailable, process matches are explicitly labeled as observed.</p><p>Standalone cloud nodes show GPU users and process counts independently of the lab Slurm queue.</p></div>`, 'DATA SOURCE');
 };
 render = function() {renderConnection(); renderNodes(); renderJobs(); renderLiveDialog();};
 function scheduleSnapshotRefresh(at = liveState.nextAttemptAt, resume = false) {

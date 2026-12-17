@@ -113,7 +113,7 @@ assert.equal(hidden.requests.length, 1);
 assert.equal(hidden.state().error, null);
 assert.doesNotMatch(hidden.element('#node-grid').innerHTML, /loading-node/);
 
-// Visible pages use the 30-second cadence. Hidden pages cancel both network and
+// Visible pages use the 15-second cadence. Hidden pages cancel both network and
 // cooldown timers, and a healthy return refreshes without waiting for that cadence.
 const healthy = browser();
 await flush();
@@ -130,8 +130,8 @@ assert.equal(healthy.requests.length, 1);
 await healthy.advance(1000);
 assert.equal(healthy.element('#retry-live .refresh-label').textContent, 'Refresh Now');
 assert.equal(healthy.element('#retry-live').disabled, false);
-assert.match(healthy.element('#retry-live').title, /every 30 seconds/);
-await healthy.advance(24999);
+assert.match(healthy.element('#retry-live').title, /every 15 seconds/);
+await healthy.advance(9999);
 assert.equal(healthy.requests.length, 1);
 await healthy.advance(1);
 assert.equal(healthy.requests.length, 2);
@@ -253,7 +253,7 @@ assert.equal(timedOut.requests.length, 1);
 await timedOut.advance(1);
 assert.equal(timedOut.requests.length, 2);
 assert.equal(timedOut.state().failureCount, 0);
-assert.equal(timedOut.state().nextAttemptAt - timedOut.requests[1].at, 30000);
+assert.equal(timedOut.state().nextAttemptAt - timedOut.requests[1].at, 15000);
 
 // The 90s and 180s transitions use the report timestamps. They do not
 // depend on the next poll or generate requests of their own.
@@ -317,7 +317,7 @@ assert.equal(foreground.element('#job-count').textContent, '—');
 
 // A receiver restart can return a valid but incomplete snapshot before all
 // collectors have reported again. Keep recent measurements and assignments
-// together as history only, and retry on the ordinary 30s cadence.
+// together as history only, and retry on the ordinary 15s cadence.
 for (const missing of ['all reports', 'Slurm report', 'node report', 'replaced node']) {
   const partial = browser({hidden: true});
   partial.responses.push({status: 200, body: allocationSnapshot(partial)});
@@ -347,20 +347,20 @@ for (const missing of ['all reports', 'Slurm report', 'node report', 'replaced n
   assert.equal(partial.element('#connection-status').hidden, false);
   assert.match(partial.element('#connection-status').textContent, /Waiting/i);
   assert.match(partial.element('#connection-status').textContent, /last known data/i);
-  assert.equal(partial.state().nextAttemptAt - partial.requests.at(-1).at, 30000);
+  assert.equal(partial.state().nextAttemptAt - partial.requests.at(-1).at, 15000);
 
   // Repeated incompleteness must not discard retained data merely because the
   // previous read set an error, nor increase the delay to request-error backoff.
-  await partial.advance(29999);
+  await partial.advance(14999);
   assert.equal(partial.requests.length, 2);
   partial.responses.push({status: 200, body: incomplete});
   await partial.advance(1);
   assert.equal(partial.requests.length, 3);
   assert.equal(partial.state().errorKind, 'incomplete');
   assert.equal(partial.state().snapshot, previous);
-  assert.equal(partial.state().nextAttemptAt - partial.requests.at(-1).at, 30000);
+  assert.equal(partial.state().nextAttemptAt - partial.requests.at(-1).at, 15000);
 
-  await partial.advance(29999);
+  await partial.advance(14999);
   const recovered = allocationSnapshot(partial);
   recovered.slurm.data.squeue[0].name = 'Recovered training';
   partial.responses.push({status: 200, body: recovered});
@@ -421,7 +421,7 @@ for (const offset of [-300000, 300000]) {
   assert.equal(client.evaluate('nodes[0].slurmFresh && nodes[0].gpus[0].allocated'), true);
   assert.equal(client.evaluate('currentRules()?.collectedAt'), shifted.serverTime);
   assert.equal(client.element('#jobs-freshness').hidden, true);
-  assert.equal(client.state().nextAttemptAt - client.requests[0].at, 30000);
+  assert.equal(client.state().nextAttemptAt - client.requests[0].at, 15000);
   await client.advance(5000);
   client.responses.push({status:200, body:{serverTime:shifted.serverTime + 5000, nodes:[], slurm:null}});
   await client.element('#retry-live').onclick();
@@ -454,10 +454,10 @@ for (const selector of ['#job-count','#running-jobs','#pending-jobs','#total-job
 assert.match(lastQueue.element('#result-count').textContent, /last reported/i);
 oldQueue.slurm.data.squeue = [];
 lastQueue.responses.push({status:200, body:oldQueue});
-await lastQueue.advance(30000);
+await lastQueue.advance(15000);
 assert.match(lastQueue.element('#job-rows').innerHTML, /No jobs in the last received report/);
 lastQueue.responses.push({status:200, body:lastQueue.snapshot()});
-await lastQueue.advance(30000);
+await lastQueue.advance(15000);
 assert.equal(lastQueue.element('#jobs-freshness').hidden, true);
 assert.equal(lastQueue.element('#running-jobs').textContent, 1);
 assert.match(lastQueue.element('#node-grid').innerHTML, /data-job="1" data-source="process"/);
@@ -475,12 +475,12 @@ assert.match(content.innerHTML, /Server1 \/ GPU 0/);
 const changed = allocationSnapshot(details);
 changed.slurm.data.squeue[0].name = 'Renamed job';
 details.responses.push({status:200, body:changed});
-await details.advance(30000);
+await details.advance(15000);
 assert.match(content.innerHTML, /Renamed job/);
 assert.equal(opens, 1);
 assert.equal(dialog.scrollTop, 25);
 details.responses.push({networkError:true});
-await details.advance(30000);
+await details.advance(15000);
 assert.match(content.innerHTML, /Slurm data stale/);
 assert.doesNotMatch(content.innerHTML, /Server1 \/ GPU 0|Job no longer reported/);
 assert.equal(details.element('#running-jobs').textContent,'—');
@@ -498,13 +498,13 @@ assert.match(content.innerHTML, /Fresh report/);
 const aged = details.snapshot();
 aged.nodes[0].receivedAt -= 600000;
 details.responses.push({status:200, body:aged});
-await details.advance(30000);
+await details.advance(15000);
 assert.match(content.innerHTML, /Server Off/);
 assert.match(content.innerHTML, /Compute —/);
 assert.equal(dialog.scrollTop,42);
 assert.equal(opens,2);
 details.responses.push({status:200, body:{nodes:[], slurm:{receivedAt:aged.slurm.receivedAt,data:{sinfo:[],squeue:[]}}}});
-await details.advance(30000);
+await details.advance(15000);
 assert.match(content.innerHTML, /Node report unavailable/);
 assert.doesNotMatch(content.innerHTML, /Compute|Training/);
 
@@ -517,8 +517,8 @@ assert.equal(emptyStartup.state().error, null);
 assert.equal(emptyStartup.state().failureCount, 0);
 assert.equal(emptyStartup.evaluate('nodes.length'), 0);
 assert.equal(emptyStartup.evaluate('jobs.length'), 0);
-assert.equal(emptyStartup.state().nextAttemptAt - emptyStartup.requests.at(-1).at, 30000);
-assert.match(emptyStartup.element('#connection-status').textContent, /Waiting for collectors/);
+assert.equal(emptyStartup.state().nextAttemptAt - emptyStartup.requests.at(-1).at, 15000);
+assert.match(emptyStartup.element('#connection-status').textContent, /Waiting for collectors.*every 15 seconds/);
 assert.match(emptyStartup.element('#node-grid').innerHTML, /Waiting for node reports/);
 assert.doesNotMatch(emptyStartup.element('#node-grid').innerHTML, /loading-node/);
 assert.match(emptyStartup.element('#job-rows').innerHTML, /Waiting for Slurm reports/);
@@ -544,7 +544,7 @@ failures.evaluate('liveState.error=null;');
 assert.equal(failures.evaluate('fresh(Date.now()-179000)'), true);
 assert.equal(failures.evaluate('fresh(Date.now()-180000)'), false);
 failures.evaluate('showDataInfo();');
-assert.match(failures.element('#dialog-content').innerHTML, /every 30 seconds/);
+assert.match(failures.element('#dialog-content').innerHTML, /every 15 seconds/);
 assert.match(failures.element('#dialog-content').innerHTML, /older than 3 minutes/);
 assert.match(failures.element('#dialog-content').innerHTML, /at least 5 seconds/);
 
@@ -890,4 +890,4 @@ for (const [value, expected] of [[0, '0%'], [45, '45%'], [100, '100%'], [null, '
   assert.doesNotMatch(markup, /class="meter|width:[\d.]+%/);
 }
 
-console.log('PASS: relocated refresh control and error-only connection status, hidden startup/pause, abort and visibility resume, 30-second cadence, 5-second manual cooldown, quota/error backoff and recovery, incomplete snapshot retention/30-second recovery/expiry/empty-queue handling, retained stale data, 3-minute freshness, independent server reporting and Slurm states/unknowns/compound flags, disk availability/reserves/units/missing/zero/stale handling, card/detail metric bounds/zero/stale/error handling, and Classic bars alongside Slurm CPU/RAM free/total capacity/idle/reserves/invalid/state/freshness handling.');
+console.log('PASS: relocated refresh control and error-only connection status, hidden startup/pause, abort and visibility resume, 15-second cadence, 5-second manual cooldown, quota/error backoff and recovery, incomplete snapshot retention/15-second recovery/expiry/empty-queue handling, retained stale data, 3-minute freshness, independent server reporting and Slurm states/unknowns/compound flags, disk availability/reserves/units/missing/zero/stale handling, card/detail metric bounds/zero/stale/error handling, and Classic bars alongside Slurm CPU/RAM free/total capacity/idle/reserves/invalid/state/freshness handling.');
