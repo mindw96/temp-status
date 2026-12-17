@@ -380,15 +380,17 @@ dialog .dialog-head{position:sticky;z-index:2;top:calc(-1 * var(--dialog-padding
   main{padding-inline:14px}
   .page-heading h1{font-size:25px}
   .heading-controls .snapshot{font-size:10px}
-  .heading-controls .snapshot svg,:root[data-theme] .heading-controls .theme-toggle svg,.theme-toggle .t-icon-swap{display:none}
+  .heading-controls .snapshot svg{display:none}
+  .heading-controls .theme-toggle .t-icon-swap{width:14px;height:14px}
   .header-action{font-size:11px;padding-inline:8px}
   .header-action svg{width:14px;height:14px}
-  .theme-toggle{gap:0}
+  .theme-toggle{gap:5px}
   .dialog-gpus.with-jobs{grid-template-columns:1fr}
 }
 @media(max-width:360px){
   .research-group-members{grid-template-columns:1fr}
   .heading-controls{gap:4px}
+  .heading-controls .theme-toggle .t-icon-swap{display:none}
   .header-action{font-size:10px;padding-inline:6px}
 }
 @media(prefers-reduced-motion:reduce){

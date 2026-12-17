@@ -93,11 +93,15 @@ const search = rental.node('#a100-search'), active = rental.node('#a100-active-c
 assert.equal(connection.dataset.state, 'loading');
 await advance(0);
 assert.equal(connection.textContent, 'No current report · Available during rental periods');
+assert.equal(rental.node('#a100-refresh .refresh-label').textContent, 'Refresh Now');
+assert.equal(rental.node('#a100-refresh').disabled, true);
+await advance(5_000);
+assert.equal(rental.node('#a100-refresh').disabled, false);
 assert.equal(summary.hidden, true);
 assert.equal(jobs.hidden, true);
 assert.equal(active.textContent, '—');
 rentalSnapshot = null;
-await advance(30_000);
+await advance(25_000);
 assert.match(connection.textContent, /HTTP 503/);
 assert.doesNotMatch(connection.textContent, /rental|stale/);
 const freshRental = () => {

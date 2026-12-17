@@ -101,14 +101,11 @@
     content: attr(data-job-state); grid-area: state; justify-self: end; text-align: right;
     font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--text-secondary); overflow-wrap: anywhere;
   }
-  #job-rows tr[data-job-state="RUNNING"]::before { color: var(--running-text) }
-  #job-rows tr[data-job-state="PENDING"]::before { color: var(--pending-text) }
   #job-rows tr td {
     min-width: 0; padding: 0; border: 0; text-align: left;
     overflow: visible; white-space: normal; overflow-wrap: anywhere; font-size: 14px;
   }
   #job-rows td:first-child:not(.empty-state) { grid-area: id; color: var(--text-secondary); font-size: 13px }
-  #job-rows td:first-child:not(.empty-state)::before { content: "#" }
   #job-rows .job-name-cell { grid-area: name; align-self: center }
   #job-rows .job-name { font-size: 16px; line-height: 1.4; min-height: 44px; font-weight: 600 }
   #job-rows td:nth-child(3) { grid-area: user }

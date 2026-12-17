@@ -221,9 +221,10 @@
     clearTimeout(cooldownTimer);
     const remaining = Math.max(0,state.lastAttempt + COOLDOWN_MS - Date.now());
     $('#a100-refresh').disabled = state.loading || remaining > 0;
-    $('#a100-refresh .refresh-label').textContent = state.loading ? 'Refreshing…' : remaining > 0 ? `Refresh in ${Math.ceil(remaining / 1000)}s` : 'Refresh Now';
-    $('#a100-refresh').title = 'Fetch the latest report. Automatically refreshes every 30 seconds.';
-    if (!document.hidden && !state.loading && remaining > 0) cooldownTimer = setTimeout(renderRefresh,Math.min(1000,remaining));
+    $('#a100-refresh .refresh-label').textContent = state.loading ? 'Refreshing…' : 'Refresh Now';
+    $('#a100-refresh').title = state.loading ? 'A refresh is in progress.' : remaining > 0
+      ? 'Please wait 5 seconds between refreshes.' : 'Fetch the latest report. Automatically refreshes every 30 seconds.';
+    if (!document.hidden && !state.loading && remaining > 0) cooldownTimer = setTimeout(renderRefresh,remaining);
   }
   function schedule() {
     clearTimeout(pollTimer);
