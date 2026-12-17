@@ -126,12 +126,14 @@
     return `<article class="a100-job-card"><div class="a100-job-top"><span class="a100-job-owner" title="${esc(ownerName(job.owner))}">${esc(ownerName(job.owner))}</span><span class="a100-job-status">${esc(job.status)}</span></div><button type="button" class="a100-job-name" data-a100-job="${esc(job.id)}" aria-label="${esc(job.name)}, job details">${esc(job.name || 'Unnamed job')}</button><div class="a100-job-meta"><span>${gpuRequest === null ? 'GPU request unavailable' : `${esc(unitCount(gpuRequest,'GPU'))} requested`}</span><span>${esc(duration(job))}</span></div>${job.reason ? `<p class="a100-job-reason a100-warning">${esc(job.reason)}</p>` : ''}<div class="a100-gpu-list">${gpus.length ? gpus.map((gpu,index) => gpuMarkup(gpu,index,gpus.length,job)).join('') : `<p class="a100-metrics-note">${esc(noMetrics)}</p>`}</div>${partial ? `<p class="a100-metrics-note a100-warning">Measurements received for ${gpus.length} of ${numericText(gpuRequest)} requested GPUs.</p>` : ''}${job.metrics_error && gpus.length ? `<p class="a100-metrics-note a100-warning">Last measurement: ${esc(lastMeasurement)}. The latest collection was incomplete.</p>` : ''}${restarts ? `<p class="a100-metrics-note">${restarts} container ${restarts === 1 ? 'restart' : 'restarts'}</p>` : ''}</article>`;
   }
   function renderJobs() {
+    const focus = window.dashboardMotion?.captureFocus?.($('#a100-job-cards'));
     const jobs = allJobs();
     const visible = jobs.filter(matches).sort((a,b) => String(a.name).localeCompare(String(b.name)));
     const current = jobsFresh(), filtered = state.owner || state.search;
     $('#a100-active-count').textContent = !current ? '—' : filtered ? `${visible.length} / ${jobs.length}` : String(jobs.length);
     const empty = !report() ? 'Waiting for the first report.' : !current ? 'The current job list is unavailable.' : filtered ? 'No matching running jobs.' : 'No running jobs in the latest report.';
     $('#a100-job-cards').innerHTML = visible.length ? visible.map(jobMarkup).join('') : `<p class="a100-empty">${empty}</p>`;
+    window.dashboardMotion?.restoreFocus?.(focus);
   }
   const detail = (label,value) => `<div><dt>${esc(label)}</dt><dd>${esc(value ?? 'Not reported')}</dd></div>`;
   function renderDialog() {

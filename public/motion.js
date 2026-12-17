@@ -11,16 +11,67 @@
     return (parseFloat(value) || 150) * (value.endsWith('ms') ? 1 : 1000);
   };
 
+  // A single job may appear on several GPUs and in several table columns.
+  // Save its exact control before replacing the DOM, even with motion disabled.
+  const jobActions = ['job-name', 'job-reason', 'job-priority-button', 'table-arrow'];
+  const nodeFallback = ['#retry-live:not(:disabled)', '#job-search'];
+  function captureFocus(root = document) {
+    const active = document.activeElement;
+    if (!active || !root.contains(active)) return;
+    const {node, job, a100Job, poolNode, ruleServer} = active.dataset;
+    if (poolNode !== undefined) {
+      return {active, targets: [`#dialog-content [data-pool-node="${CSS.escape(poolNode)}"]`, '#close-dialog']};
+    }
+    if (ruleServer !== undefined) {
+      return {active, targets: [`#dialog-content [data-rule-server="${CSS.escape(ruleServer)}"]`, '#close-dialog']};
+    }
+    if (node !== undefined) {
+      return {active, targets: [`#node-grid [data-node="${CSS.escape(node)}"]`, ...nodeFallback]};
+    }
+    if (active.id === 'waiting-help') return {active, targets: ['#waiting-help', ...nodeFallback]};
+    if (active.id === 'pin-job') return {active, targets: ['#close-dialog']};
+    if (a100Job !== undefined) {
+      return {active, targets: [`#a100-job-cards [data-a100-job="${CSS.escape(a100Job)}"]`, '#a100-search']};
+    }
+    if (job === undefined) return;
+    const id = `[data-job="${CSS.escape(job)}"]`;
+    const gpu = active.closest('[data-gpu-index]')?.dataset;
+    if (gpu) {
+      const server = CSS.escape(gpu.gpuServer);
+      const device = gpu.gpuUuid ? `[data-gpu-uuid="${CSS.escape(gpu.gpuUuid)}"]` : `[data-gpu-index="${CSS.escape(gpu.gpuIndex)}"]`;
+      const link = `[data-gpu-server="${server}"]${device} .gpu-job-link${id}`;
+      return {active, targets: active.closest('dialog')
+        ? [`#dialog-content ${link}`, '#close-dialog']
+        : [`#node-grid ${link}`, `#node-grid [data-node="${server}"]`, ...nodeFallback]};
+    }
+    const action = jobActions.find(name => active.classList.contains(name));
+    if (action && active.closest('#job-rows')) {
+      return {active, targets: [`#job-rows .${action}${id}`, `#job-rows .job-name${id}`, '#job-search']};
+    }
+  }
+  function restoreFocus(previous) {
+    if (!previous || (previous.active.isConnected && !previous.active.hidden)) return;
+    for (const selector of previous.targets) {
+      const target = document.querySelector(selector);
+      if (!target || target.disabled || target.hidden) continue;
+      target.focus({preventScroll: true});
+      return;
+    }
+  }
+
   function openDialog(dialog) {
     clearTimeout(closeTimers.get(dialog));
     closeTimers.delete(dialog);
     dialog.classList.remove('is-closing');
     if (!dialog.open) {
-      openers.set(dialog, document.activeElement);
+      openers.set(dialog, captureFocus());
       dialog.classList.remove('is-open');
       dialog.showModal();
       // Establish the initial scale before starting the copied CSS transition.
       void dialog.offsetWidth;
+    } else if (!dialog.contains(document.activeElement)) {
+      // Opening a GPU's job replaces the node detail in the same dialog.
+      dialog.querySelector('[data-dialog-close]')?.focus({preventScroll: true});
     }
     dialog.classList.add('is-open');
   }
@@ -33,13 +84,7 @@
       closeTimers.delete(dialog);
       dialog.close();
       dialog.classList.remove('is-closing');
-      // A 30-second refresh can replace the original job button while open.
-      const opener = openers.get(dialog);
-      if (opener && !opener.isConnected) {
-        const attribute = ['data-job', 'data-a100-job', 'data-node'].find(name => opener.hasAttribute(name));
-        const replacement = attribute && document.querySelector(`[${attribute}="${CSS.escape(opener.getAttribute(attribute))}"]`);
-        (replacement || document.querySelector('#retry-live:not(:disabled), #a100-refresh:not(:disabled), #job-search, #a100-owner'))?.focus({preventScroll: true});
-      }
+      restoreFocus(openers.get(dialog));
       openers.delete(dialog);
     };
     const delay = closeDelay(dialog);
@@ -158,19 +203,13 @@
   function captureRows(root) {
     const keys = [...root.querySelectorAll('[data-motion-row]')].map(row => row.dataset.motionRow);
     const opacity = moving.has(root) ? getComputedStyle(root).opacity : null;
-    const focused = root.contains(document.activeElement) ? document.activeElement : null;
-    const focusRow = focused?.closest('[data-motion-row]');
     // Capture current opacity before cancelling an interrupted list change.
     stopWithin(root);
-    return {keys, opacity, focus: focusRow ? {key: focusRow.dataset.motionRow, arrow: focused.classList.contains('table-arrow')} : null};
+    return {keys, opacity};
   }
   function animateRows(root, previous) {
     if (!previous) return;
     const rows = [...root.querySelectorAll('[data-motion-row]')];
-    if (previous.focus) {
-      const row = rows.find(row => row.dataset.motionRow === previous.focus.key);
-      (row?.querySelector(previous.focus.arrow ? '.table-arrow' : '.job-name') || document.querySelector('#job-search'))?.focus({preventScroll: true});
-    }
     if (!canAnimate() || !previous.keys.length) return;
     const keys = rows.map(row => row.dataset.motionRow);
     if (keys.length === previous.keys.length && keys.every((key, index) => key === previous.keys[index])) return;
@@ -188,5 +227,5 @@
   reducedMotion.addEventListener('change', () => {if (reducedMotion.matches) settleUpdates();});
   document.addEventListener('visibilitychange', () => {if (document.hidden) settleUpdates();});
 
-  window.dashboardMotion = {openDialog, closeDialog, captureMeters, animateMeters, captureRows, animateRows, revealContent};
+  window.dashboardMotion = {openDialog, closeDialog, captureFocus, restoreFocus, captureMeters, animateMeters, captureRows, animateRows, revealContent};
 })();

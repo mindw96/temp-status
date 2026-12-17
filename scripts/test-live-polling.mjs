@@ -5,6 +5,7 @@ import vm from 'node:vm';
 const source = await Promise.all(['app.js', 'gpu-jobs.js', 'live.js'].map(name =>
   readFile(new URL(`../public/${name}`, import.meta.url), 'utf8')));
 const page = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+assert.match(page, /href="\/polling\.css"/);
 assert.doesNotMatch(page, /class="sample-note"|class="node-key"|id="sample-details"|Slurm snapshot/);
 assert.equal([...page.matchAll(/id="retry-live"/g)].length, 1);
 assert.doesNotMatch(page, /id="nodes-title"|id="node-count"|Cluster overview/);
@@ -22,7 +23,11 @@ function browser({hidden = false, holdRequest = false} = {}) {
       `Removed status UI must not be accessed: ${selector}`);
     if (!elements.has(selector)) elements.set(selector, {
       innerHTML: '', textContent: '', disabled: false, hidden: false, dataset: {}, addEventListener() {}, showModal() {},
-      classList: {toggle() {}}, setAttribute() {}
+      classList: {
+        names: new Set(),
+        toggle(name, on) {if (on) this.names.add(name); else this.names.delete(name);},
+        contains(name) {return this.names.has(name);}
+      }, setAttribute() {}
     });
     return elements.get(selector);
   };
@@ -44,7 +49,7 @@ function browser({hidden = false, holdRequest = false} = {}) {
   };
   const context = vm.createContext({
     structuredClone, Date: BrowserDate, Intl, AbortController, document,
-    window: {addEventListener() {}, dashboardMotion: {openDialog(dialog) {dialog.showModal();}}},
+    window: Object.assign(new EventTarget(), {dashboardMotion: {openDialog(dialog) {dialog.showModal();}}}),
     setTimeout(callback, delay) {timers.set(++timerId, {at: now + delay, callback}); return timerId;},
     clearTimeout(id) {timers.delete(id);},
     fetch: async (url, options) => {
@@ -68,6 +73,10 @@ function browser({hidden = false, holdRequest = false} = {}) {
     requests, responses, element, snapshot, timers,
     state: () => vm.runInContext('({...liveState})', context),
     evaluate: code => vm.runInContext(code, context),
+    wakeAfter(milliseconds) {
+      now += milliseconds;
+      context.window.dispatchEvent(new Event('focus'));
+    },
     async visibility(value) {
       document.hidden = value;
       for (const listener of listeners.get('visibilitychange') || []) listener();
@@ -91,13 +100,18 @@ const hidden = browser({hidden: true});
 await flush();
 assert.equal(hidden.requests.length, 0);
 assert.equal(hidden.timers.size, 0);
-assert.equal(hidden.element('#connection-status').hidden, false);
-assert.match(hidden.element('#connection-status').textContent, /Waiting for collectors/);
+assert.equal(hidden.element('#connection-status').hidden, true);
+assert.match(hidden.element('.snapshot').innerHTML, /Loading…/);
+assert.match(hidden.element('#job-rows').innerHTML, /Loading…/);
+const skeleton = hidden.element('#node-grid').innerHTML;
+assert.doesNotMatch(skeleton, /<button|data-job=|data-node=|Waiting for/);
+assert.deepEqual(skeleton.split('loading-node" aria-hidden="true"').slice(1).map(card => card.split('loading-gpu').length - 1), [8, 8, 4, 8]);
 await hidden.advance(600000);
 assert.equal(hidden.requests.length, 0);
 await hidden.visibility(false);
 assert.equal(hidden.requests.length, 1);
 assert.equal(hidden.state().error, null);
+assert.doesNotMatch(hidden.element('#node-grid').innerHTML, /loading-node/);
 
 // Visible pages use the 30-second cadence. Hidden pages cancel both network and
 // cooldown timers, and a healthy return refreshes without waiting for that cadence.
@@ -106,10 +120,11 @@ await flush();
 assert.equal(healthy.requests.length, 1);
 assert.equal(healthy.element('#connection-status').hidden, true);
 assert.equal(healthy.element('#connection-status').textContent, '');
-assert.equal(healthy.element('#retry-live .refresh-label').textContent, 'Refresh in 5s');
+assert.equal(healthy.element('#retry-live .refresh-label').textContent, 'Refresh Now');
 assert.equal(healthy.element('#retry-live').disabled, true);
 await healthy.advance(4000);
-assert.equal(healthy.element('#retry-live .refresh-label').textContent, 'Refresh in 1s');
+assert.equal(healthy.element('#retry-live .refresh-label').textContent, 'Refresh Now');
+assert.equal(healthy.element('#retry-live').disabled, true);
 await healthy.element('#retry-live').onclick();
 assert.equal(healthy.requests.length, 1);
 await healthy.advance(1000);
@@ -181,10 +196,12 @@ await failures.element('#retry-live').onclick(); await flush();
 assert.equal(failures.state().errorKind, 'quota');
 assert.match(failures.state().error, /09:00:00 KST/);
 assert.equal(failures.element('#connection-status').hidden, false);
-assert.match(failures.element('#connection-status').textContent, /Showing last received data; live status is unavailable/);
-assert.match(failures.element('#connection-status').textContent, /Automatic retry within 5 minutes, or use Refresh Now/);
+assert.match(failures.element('#connection-status').textContent, /Last known data · Last received .*19:00:00 KST.*Next retry 19:05:05 KST/);
+assert.match(failures.element('#node-grid').innerHTML, /Last known · 19:00:00 KST/);
+assert.equal(failures.element('#node-grid').classList.contains('is-last-known'), true);
+assert.equal(failures.element('#job-rows').classList.contains('is-last-known'), true);
 assert.equal(failures.evaluate('nodes[0].stale'), true);
-assert.equal(failures.evaluate('nodes[0].gpus[0].util'), null);
+assert.equal(failures.evaluate('lastKnown(nodes[0].receivedAt) && !fresh(nodes[0].receivedAt)'), true);
 assert.equal(failures.state().snapshot.nodes.length, 1);
 assert.equal(failures.state().nextAttemptAt - failures.requests.at(-1).at, 300000);
 await failures.visibility(true); await failures.advance(60000); await failures.visibility(false);
@@ -194,11 +211,16 @@ assert.equal(failures.requests.length, 3);
 assert.equal(failures.state().error, null);
 assert.equal(failures.state().failureCount, 0);
 assert.equal(failures.evaluate('nodes[0].stale'), false);
+assert.equal(failures.element('#node-grid').classList.contains('is-last-known'), false);
+assert.equal(failures.element('#job-rows').classList.contains('is-last-known'), false);
 assert.equal(failures.element('#connection-status').hidden, true);
 assert.equal(failures.element('#connection-status').textContent, '');
 for (const [expectedDelay, response] of [
-  [120000, {status: 503, body: {error: 'storage_unavailable'}}],
-  [240000, {status: 200, invalidJSON: true}],
+  [15000, {status: 503, body: {error: 'storage_unavailable'}}],
+  [30000, {status: 200, invalidJSON: true}],
+  [60000, {networkError: true}],
+  [120000, {networkError: true}],
+  [300000, {networkError: true}],
   [300000, {networkError: true}]
 ]) {
   await failures.advance(5000); failures.responses.push(response);
@@ -206,18 +228,96 @@ for (const [expectedDelay, response] of [
   assert.equal(failures.state().nextAttemptAt - failures.requests.at(-1).at, expectedDelay);
   assert.equal(failures.state().snapshot.nodes.length, 1);
   assert.equal(failures.element('#connection-status').hidden, false);
-  assert.match(failures.element('#connection-status').textContent, /live status is unavailable/);
+  assert.match(failures.element('#connection-status').textContent, /Last known data.*Next retry/);
 }
 
-// A receiver restart can return a valid but incomplete snapshot before all
-// collectors have reported again. Keep the recent snapshot together, mark its
-// live metrics/allocations unavailable, and retry on the ordinary 30s cadence.
 const allocationSnapshot = client => {
   const result = client.snapshot();
   result.nodes[0].data.gpus[0].slurm_gres_index = 0;
   result.slurm.data.squeue[0].gpu_allocations = [{node: 'devbox', gres_indices: [0]}];
   return result;
 };
+
+// A failed first read has no measurements to retain. A paused tab must honor
+// the pending backoff and a successful retry restores the ordinary cadence.
+const timedOut = browser({holdRequest: true});
+await timedOut.advance(10000);
+assert.match(timedOut.element('#connection-status').textContent, /10 seconds.*Live data is unavailable.*Next retry 19:00:25 KST/);
+assert.doesNotMatch(timedOut.element('#node-grid').innerHTML, /loading-node|Last known/);
+assert.match(timedOut.element('#node-grid').innerHTML, /Cluster data is unavailable/);
+await timedOut.visibility(true);
+await timedOut.advance(14000);
+await timedOut.visibility(false);
+await timedOut.advance(999);
+assert.equal(timedOut.requests.length, 1);
+await timedOut.advance(1);
+assert.equal(timedOut.requests.length, 2);
+assert.equal(timedOut.state().failureCount, 0);
+assert.equal(timedOut.state().nextAttemptAt - timedOut.requests[1].at, 30000);
+
+// The 90s and 180s transitions use the report timestamps. They do not
+// depend on the next poll or generate requests of their own.
+const aging = browser({hidden: true});
+const slowReports = allocationSnapshot(aging);
+slowReports.nodes[0].receivedAt -= 89999;
+slowReports.slurm.receivedAt -= 80000;
+aging.responses.push({status: 200, body: slowReports});
+await aging.visibility(false);
+assert.doesNotMatch(aging.element('#node-grid').innerHTML, /Delayed/);
+await aging.advance(1);
+assert.match(aging.element('#node-grid').innerHTML, /Delayed/);
+assert.equal(aging.element('#jobs-freshness').hidden, true);
+assert.equal(aging.element('#connection-status').hidden, true);
+await aging.advance(9999);
+assert.match(aging.element('#jobs-freshness').textContent, /Delayed/);
+assert.equal(aging.requests.length, 1);
+aging.responses.push({status: 503, body: {error:'storage_quota_exceeded'}});
+await aging.element('#retry-live').onclick();
+assert.equal(aging.evaluate('nodeStatus(nodes[0]).connection'), 'Unknown');
+assert.equal(aging.evaluate('nodes[0].gpus[0].util'), 40);
+assert.match(aging.element('#node-grid').innerHTML, /Last known/);
+assert.equal(aging.element('#running-jobs').textContent, '—');
+await aging.advance(80000);
+assert.equal(aging.evaluate('nodes[0].gpus[0].util'), 40);
+await aging.advance(1);
+assert.equal(aging.evaluate('nodes[0].gpus[0].util'), null);
+assert.equal(aging.evaluate('nodeStatus(nodes[0]).connection'), 'Unknown');
+assert.equal(aging.evaluate('lastKnown(liveState.snapshot.slurm.receivedAt)'), true);
+assert.match(aging.element('#node-grid').innerHTML, /Last known Slurm/);
+assert.doesNotMatch(aging.element('#node-grid').innerHTML, /40%/);
+await aging.advance(9999);
+assert.equal(aging.element('#node-grid').classList.contains('is-last-known'), false);
+assert.doesNotMatch(aging.element('#node-grid').innerHTML, /Last known/);
+assert.match(aging.element('#connection-status').textContent, /Live data is unavailable.*Next retry/);
+assert.equal(aging.requests.length, 2);
+
+// Crossing the threshold while asleep also expires measurements before
+// the first on-screen render, even when the retry is still in the future.
+const sleeping = browser();
+await flush(); await sleeping.advance(5000);
+sleeping.responses.push({status:503, body:{error:'storage_quota_exceeded'}});
+await sleeping.element('#retry-live').onclick();
+await sleeping.visibility(true);
+assert.equal(sleeping.timers.size, 0);
+await sleeping.advance(175000);
+await sleeping.visibility(false);
+assert.equal(sleeping.requests.length, 2);
+assert.equal(sleeping.evaluate('nodes[0].gpus[0].util'), null);
+assert.doesNotMatch(sleeping.element('#node-grid').innerHTML, /40%/);
+
+// The OS may freeze even a foreground tab without visibilitychange. Check
+// expiry before an overdue timer fires or a network response comes back.
+const foreground = browser();
+await flush();
+foreground.wakeAfter(180000);
+assert.equal(foreground.requests.length, 1);
+assert.match(foreground.element('#node-grid').innerHTML, /is-off/);
+assert.doesNotMatch(foreground.element('#node-grid').innerHTML, /40%/);
+assert.equal(foreground.element('#job-count').textContent, '—');
+
+// A receiver restart can return a valid but incomplete snapshot before all
+// collectors have reported again. Keep recent measurements and assignments
+// together as history only, and retry on the ordinary 30s cadence.
 for (const missing of ['all reports', 'Slurm report', 'node report', 'replaced node']) {
   const partial = browser({hidden: true});
   partial.responses.push({status: 200, body: allocationSnapshot(partial)});
@@ -238,12 +338,15 @@ for (const missing of ['all reports', 'Slurm report', 'node report', 'replaced n
   assert.equal(partial.state().snapshot, previous, `${missing}: preserve the whole snapshot`);
   assert.equal(partial.evaluate('jobs[0].name'), 'Training');
   assert.equal(partial.evaluate('nodes[0].stale'), true);
-  assert.equal(partial.evaluate('nodes[0].gpus[0].util'), null);
-  assert.equal(partial.evaluate('nodes[0].gpus[0].allocated'), false);
+  assert.equal(partial.evaluate('lastKnown(nodes[0].receivedAt) && !fresh(nodes[0].receivedAt)'), true);
+  assert.equal(partial.evaluate('nodes[0].gpus[0].util'), 40);
+  assert.equal(partial.evaluate('nodes[0].gpus[0].allocated'), true);
+  assert.equal(partial.evaluate('canConfirmEmptySlot(nodes[0], nodes[0].gpus[0])'), false);
+  assert.doesNotMatch(partial.element('#node-grid').innerHTML, /my-gpu|No allocation reported/);
   assert.equal(partial.evaluate('nodes[0].slurmFresh'), false);
   assert.equal(partial.element('#connection-status').hidden, false);
   assert.match(partial.element('#connection-status').textContent, /Waiting/i);
-  assert.match(partial.element('#connection-status').textContent, /last received data|last reports/i);
+  assert.match(partial.element('#connection-status').textContent, /last known data/i);
   assert.equal(partial.state().nextAttemptAt - partial.requests.at(-1).at, 30000);
 
   // Repeated incompleteness must not discard retained data merely because the
@@ -316,7 +419,7 @@ for (const offset of [-300000, 300000]) {
   await client.visibility(false);
   assert.equal(client.evaluate('nodeStatus(nodes[0]).connection'), 'On');
   assert.equal(client.evaluate('nodes[0].slurmFresh && nodes[0].gpus[0].allocated'), true);
-  assert.match(client.evaluate('gpuRulesMarkup()'), /Pool limits/);
+  assert.equal(client.evaluate('currentRules()?.collectedAt'), shifted.serverTime);
   assert.equal(client.element('#jobs-freshness').hidden, true);
   assert.equal(client.state().nextAttemptAt - client.requests[0].at, 30000);
   await client.advance(5000);
@@ -416,6 +519,9 @@ assert.equal(emptyStartup.evaluate('nodes.length'), 0);
 assert.equal(emptyStartup.evaluate('jobs.length'), 0);
 assert.equal(emptyStartup.state().nextAttemptAt - emptyStartup.requests.at(-1).at, 30000);
 assert.match(emptyStartup.element('#connection-status').textContent, /Waiting for collectors/);
+assert.match(emptyStartup.element('#node-grid').innerHTML, /Waiting for node reports/);
+assert.doesNotMatch(emptyStartup.element('#node-grid').innerHTML, /loading-node/);
+assert.match(emptyStartup.element('#job-rows').innerHTML, /Waiting for Slurm reports/);
 
 // Removing the always-on banner must not conceal initial failures or make a
 // sample view look live. The relocated control still opens sample information.
@@ -572,44 +678,42 @@ storage.evaluate(`Object.assign(liveState.snapshot.nodes[0].data, {
 }); normalizeSnapshot(liveState.snapshot); renderNodes(); showNode('devbox');`);
 for (const selector of ['#node-grid', '#dialog-content']) {
   const html = storage.element(selector).innerHTML;
-  assert.match(visibleText(html), /Main disk: \/ 94% \(15 \/ 1759 GiB\)/);
-  assert.match(visibleText(html), /Data disk: \/data 91% \(591 \/ 14194 GiB\)/);
-  assert.deepEqual([...html.matchAll(/class="storage-meter"[^>]*aria-valuenow="([^"]+)"/g)].map(match => Number(match[1])), [1655 / 1759 * 100, 12887 / 14194 * 100]);
-  assert.doesNotMatch(html, /\(104 \/|\(1307 \/|storage-heading/);
+  assert.match(visibleText(html), /Main disk ?: \/ 99\.1% used · 15 GiB free/);
+  assert.match(visibleText(html), /Data disk ?: \/data 96% used · 591 GiB free/);
+  assert.deepEqual([...html.matchAll(/class="storage-meter"[^>]*aria-valuenow="([^"]+)"/g)].map(match => Number(match[1])), [1655 / 1670 * 100, 12887 / 13478 * 100]);
+  assert.doesNotMatch(html, /104 GiB free|1307 GiB free|storage-heading/);
 }
+assert.match(visibleText(storage.element('#dialog-content').innerHTML), /1655 GiB used · 1759 GiB total capacity/);
 const markup = raw => storage.evaluate(`storageMarkup({raw:${JSON.stringify(raw)}, stale:false})`);
-assert.match(visibleText(markup({total_disk_gb:100, used_disk_gb:100, free_disk_gb:0})), /100% \(0 \/ 100 GiB\)/);
+assert.match(visibleText(markup({total_disk_gb:100, used_disk_gb:100, free_disk_gb:0})), /100% used · 0 GiB free/);
 assert.match(markup({total_disk_gb:100, used_disk_gb:0, free_disk_gb:95}), /aria-valuenow="0"/);
-assert.match(markup({total_disk_gb:100, used_disk_gb:50, free_disk_gb:null}), /Not reported/);
-assert.match(visibleText(markup({total_disk_gb:100, used_disk_gb:50})), /50% \(— \/ 100 GiB\)/);
-assert.match(markup({total_disk_gb:100, used_disk_gb:50}), /aria-valuenow="50"/);
-assert.doesNotMatch(markup({total_disk_gb:100, used_disk_gb:50}), /\(50 \/|Data disk|storage-heading/);
-for (const free of [-1, 101, '50']) {
-  const html = markup({total_disk_gb:100, free_disk_gb:free});
+for (const free of [null, undefined, -1, 101, '50']) {
+  const html = markup({total_disk_gb:100, used_disk_gb:50, free_disk_gb:free});
   assert.match(html, /Not reported/);
-  assert.match(visibleText(html), /\(— \/ 100 GiB\)/);
+  assert.match(visibleText(html), /— used · — free/);
+  assert.doesNotMatch(html, /aria-valuenow=|style="width:|50 GiB free|Data disk|storage-heading/);
 }
-for (const used of [-1, 101, '50', null]) {
+for (const used of [-1, 101, 99, '50', null]) {
   const html = markup({total_disk_gb:100, used_disk_gb:used, free_disk_gb:5});
-  assert.match(visibleText(html), /— \(5 \/ 100 GiB\)/);
+  assert.match(visibleText(html), /— used · 5 GiB free/);
   assert.doesNotMatch(html, /aria-valuenow=|style="width:/);
 }
 for (const total of [0, -1, '100', null]) {
   const html = markup({total_disk_gb:total, used_disk_gb:50, free_disk_gb:5});
-  assert.match(visibleText(html), /— \(5 \/ — GiB\)/);
+  assert.match(visibleText(html), /— used · 5 GiB free/);
   assert.doesNotMatch(html, /aria-valuenow=|style="width:/);
 }
-assert.match(markup({total_disk_gb:100, free_disk_gb:0.5}), /\(0\.5 \/ 100 GiB\)/);
-assert.match(markup({total_disk_gb:4096, free_disk_gb:2048}), /\(2048 \/ 4096 GiB\)/);
+assert.match(markup({total_disk_gb:100, free_disk_gb:0.5}), /0\.5 GiB free/);
+assert.match(markup({total_disk_gb:4096, free_disk_gb:2048}), /2048 GiB free/);
 assert.match(markup({total_disk_gb:100, free_disk_gb:1, disk_path:'/<script>bad</script>'}), /&lt;script&gt;/);
 storage.evaluate('liveState.error="Request failed"; normalizeSnapshot(liveState.snapshot); renderNodes(); showNode("devbox");');
 for (const selector of ['#node-grid', '#dialog-content']) {
   const html = storage.element(selector).innerHTML;
-  assert.match(html, /Stale report/); assert.match(html, /Awaiting fresh data/);
-  assert.doesNotMatch(html, /\(15 \/ 1759 GiB\)|\(591 \/ 14194 GiB\)/);
-  assert.doesNotMatch(html, /class="storage-meter"[^>]*aria-valuenow=/);
-  assert.equal([...html.matchAll(/class="storage-meter is-unavailable"/g)].length, 2);
+  assert.match(html, /15 GiB free/);
+  assert.equal([...html.matchAll(/class="storage-meter"[^>]*aria-valuenow=/g)].length, 2);
 }
+storage.evaluate('liveState.snapshot.nodes[0].receivedAt=Date.now()-180000; normalizeSnapshot(liveState.snapshot); renderNodes();');
+assert.doesNotMatch(storage.element('#node-grid').innerHTML, /15 GiB free|class="storage-meter"[^>]*aria-valuenow=/);
 storage.evaluate('liveState.error=null; liveState.snapshot.nodes[0].receivedAt=Date.now()-180000; normalizeSnapshot(liveState.snapshot); renderNodes();');
 assert.match(storage.element('#node-grid').innerHTML, /Stale report/);
 
@@ -644,7 +748,11 @@ for (const value of ['null', 'NaN', '-1', '101']) {
   assert.doesNotMatch(metrics.element('#node-grid').innerHTML, /--p:|NaN%|101%|-1%|>0%/);
   assert.match(metrics.element('#dialog-content').innerHTML, /Compute —/);
 }
-for (const cause of ['liveState.snapshot.nodes[0].receivedAt=Date.now()-180000', 'liveState.error="Request failed"', 'liveState.snapshot.nodes[0].data.gpus[0].collection_error="Query failed"']) {
+renderMetrics('Object.assign(liveState.snapshot.nodes[0].data.gpus[0], {gpu_utilization:77,vram_total_used_mb:512,collection_error:null});liveState.error="Request failed"');
+assert.match(visibleText(gpuCard()), /UTIL 77% VRAM 50%/);
+assert.doesNotMatch(gpuCard(), / my-gpu| unallocated/);
+assert.match(metrics.element('#dialog-content').innerHTML, /Compute 77%/);
+for (const cause of ['liveState.snapshot.nodes[0].receivedAt=Date.now()-180000', 'liveState.snapshot.nodes[0].data.gpus[0].collection_error="Query failed"']) {
   renderMetrics(`liveState.error=null; liveState.snapshot.nodes[0].receivedAt=Date.now();
     Object.assign(liveState.snapshot.nodes[0].data.gpus[0], {gpu_utilization:77,vram_total_used_mb:512,collection_error:null}); ${cause}`);
   for (const selector of ['#node-grid', '#dialog-content']) {
@@ -697,8 +805,8 @@ assert.deepEqual(resources(), {
   cpu: {total: 64, allocated: 60, free: 4},
   ram: {total: 500, allocated: 422, free: 78}
 });
-assert.equal(rowText('CPU'), 'CPU 4 / 64');
-assert.equal(rowText('RAM'), 'RAM 78 / 500 GiB');
+assert.equal(rowText('CPU'), 'CPU 4 free / 64');
+assert.equal(rowText('RAM'), 'RAM 78 free / 500 GiB');
 assert.match(resourceRow('CPU'), /60 allocated · 4 free · 64 total · Slurm/);
 assert.match(resourceRow('RAM'), /422 GiB allocated · 78 GiB free · 500 GiB total · Slurm/);
 // Only Classic adds bars. The numbers above remain free / total in both designs.
@@ -713,21 +821,21 @@ assert.doesNotMatch(rowText('RAM'), /2%/);
 for (const [allocated, free] of [[0, 64], [64, 0], [60, 0]]) {
   renderAllocations({alloc_cpus: allocated, idle_cpus: free});
   assert.deepEqual(resources().cpu, {total: 64, allocated, free});
-  assert.equal(rowText('CPU'), `CPU ${free} / 64`);
+  assert.equal(rowText('CPU'), `CPU ${free} free / 64`);
 }
 for (const [allocated, free] of [[0, 500], [512000, 0]]) {
   renderAllocations({alloc_memory: allocated});
   assert.deepEqual(resources().ram, {total: 500, allocated: allocated / 1024, free});
-  assert.equal(rowText('RAM'), `RAM ${free} / 500 GiB`);
+  assert.equal(rowText('RAM'), `RAM ${free} free / 500 GiB`);
 }
 renderAllocations({real_memory: 522240, mem_spec_limit: 10240});
 assert.deepEqual(resources().ram, {total: 500, allocated: 422, free: 78});
 renderAllocations({cpus: 128, alloc_cpus: 36, idle_cpus: 92,
   real_memory: 1536000, alloc_memory: 221184});
-assert.equal(rowText('CPU'), 'CPU 92 / 128');
-assert.equal(rowText('RAM'), 'RAM 1284 / 1500 GiB');
+assert.equal(rowText('CPU'), 'CPU 92 free / 128');
+assert.equal(rowText('RAM'), 'RAM 1284 free / 1500 GiB');
 renderAllocations({real_memory: 512512, alloc_memory: 432128});
-assert.equal(rowText('RAM'), 'RAM 78.5 / 500.5 GiB');
+assert.equal(rowText('RAM'), 'RAM 78.5 free / 500.5 GiB');
 
 for (const invalid of [
   {cpus: null}, {cpus: 0}, {cpus: -1}, {cpus: '64'}, {cpus: 64.5},
@@ -737,7 +845,7 @@ for (const invalid of [
   renderAllocations(invalid);
   assert.equal(resources().cpu, null, JSON.stringify(invalid));
   assertNoFree('CPU', 'Not reported');
-  assert.equal(rowText('RAM'), 'RAM 78 / 500 GiB');
+  assert.equal(rowText('RAM'), 'RAM 78 free / 500 GiB');
 }
 for (const invalid of [
   {real_memory: null}, {real_memory: 0}, {real_memory: -1}, {real_memory: '512000'},
@@ -748,7 +856,7 @@ for (const invalid of [
   renderAllocations(invalid);
   assert.equal(resources().ram, null, JSON.stringify(invalid));
   assertNoFree('RAM', 'Not reported');
-  assert.equal(rowText('CPU'), 'CPU 4 / 64');
+  assert.equal(rowText('CPU'), 'CPU 4 free / 64');
 }
 for (const field of ['cpus', 'alloc_cpus', 'idle_cpus', 'real_memory', 'alloc_memory']) {
   renderAllocations({}, `delete liveState.snapshot.slurm.data.sinfo[0].${field}`);
@@ -760,17 +868,20 @@ for (const state of ['DOWN', 'MIXED+DRAIN', 'FAIL', 'MAINT', 'UNKNOWN', 'NOT_RES
   assertNoFree('CPU', 'Unavailable');
   assertNoFree('RAM', 'Unavailable');
 }
+renderAllocations({}, 'liveState.error="Request failed"');
+assert.equal(rowText('CPU'), 'CPU 4 free / 64');
+assert.equal(rowText('RAM'), 'RAM 78 free / 500 GiB');
 for (const cause of [
   'liveState.snapshot.slurm.receivedAt = Date.now() - 180000',
-  'liveState.error = "Request failed"'
+  'liveState.error = "Request failed";liveState.snapshot.slurm.receivedAt=Date.now()-180000'
 ]) {
   renderAllocations({}, cause);
   assertNoFree('CPU', 'Stale');
   assertNoFree('RAM', 'Stale');
 }
 renderAllocations({}, 'liveState.snapshot.nodes[0].receivedAt = Date.now() - 180000');
-assert.equal(rowText('CPU'), 'CPU 4 / 64');
-assert.equal(rowText('RAM'), 'RAM 78 / 500 GiB');
+assert.equal(rowText('CPU'), 'CPU 4 free / 64');
+assert.equal(rowText('RAM'), 'RAM 78 free / 500 GiB');
 
 // Standalone utilization retains its percentage semantics without restoring bars.
 for (const [value, expected] of [[0, '0%'], [45, '45%'], [100, '100%'], [null, '—'], [-1, '—'], [101, '—']]) {

@@ -144,6 +144,25 @@ const priorityCases=[
 assert.equal((await call('/api/report/slurm','POST',{sinfo:[],squeue:priorityCases.map(([job_state,priority],index)=>({job_id:String(index+1),job_state,priority}))},reportHeaders)).status,200);
 snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();
 assert.deepEqual(snapshot.slurm.data.squeue.map(job=>job.priority),priorityCases.map(([, ,expected])=>expected));
+const points = {age: 45, association: 0, fairshare: 0, job_size: 0, partition: 0, qos: 0, site: 2746, nice: 0, tres: 0};
+const signed = {...points, site: -2, nice: -3, tres: -10};
+const noPoints = {...points, site: 0, age: 0};
+const factorCases = [
+  ['PD', 2791, {...points, username: 'hidden', command: 'private'}, points],
+  ['PENDING', 2790, points, points], // sprio rounds factors independently
+  ['PENDING', 30, signed, signed],
+  ['PENDING', 1, noPoints], ['R', 2791, points], ['PENDING', 0, points], ['PD', '2791', points],
+  ...[undefined, null, [], {}, 'private', {age: 45}, {...points, site: 20}, {...points, nice: 2147483646},
+    {...points, site: -2147483646}, {...points, tres: 4294967294},
+    ...[undefined, null, true, '45', 45.5, -1, 4294967294, {}, []].map(age => ({...points, age}))
+  ].map(value => ['PENDING', 2791, value]),
+];
+const factorJobs = factorCases.map(([job_state, priority, priority_factors], index) =>
+  ({job_id: String(index + 1), job_state, priority, priority_factors}));
+assert.equal((await call('/api/report/slurm', 'POST', {sinfo: [], squeue: factorJobs}, reportHeaders)).status, 200);
+const storedFactors = (await readMain()).slurm.data.squeue;
+assert.deepEqual(storedFactors.map(job => job.priority_factors), factorCases.map(row => row[3]));
+assert.ok(storedFactors.slice(7).every(job => job.priority === 2791));
 // Optional policy errors must not interrupt ordinary scheduler reporting.
 const rulesTime=new Date().toISOString();
 const rules={status:'ok',collected_at:rulesTime,pools:[

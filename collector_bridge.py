@@ -499,13 +499,73 @@ def slurm_job_request(job):
     return result
 
 
+_WEIGHTED_FACTORS = ("age", "association", "fairshare", "job_size", "partition", "qos")
+_SPRIO_FORMAT = "%i|%r|%Y|%A|%B|%F|%J|%P|%Q|%S|%N|%T"
+
+
+def _sprio_points(columns):
+    """Use weighted points from sprio, not normalized factors or guessed weights."""
+    if (len(columns) != 12
+            or not all(re.fullmatch(r"[0-9]{1,10}", value) for value in columns[2:9])
+            or not all(re.fullmatch(r"-?[0-9]{1,10}", value) for value in columns[9:11])):
+        return None
+    priority, *weighted, site, nice = map(int, columns[2:11])
+    if (not 0 < priority < 4294967294 or max(weighted) >= 4294967294
+            or max(abs(site), abs(nice)) > 2147483645):
+        return None
+    # %T is empty when no TRES contributes. Keep only the sum, never names.
+    tres = {}
+    for entry in columns[11].split(",") if columns[11] else []:
+        key, _, value = entry.partition("=")
+        if (len(tres) >= 64 or key in tres or not re.fullmatch(r"[A-Za-z0-9_./:-]+", key)
+                or not re.fullmatch(r"-?[0-9]{1,10}", value) or abs(int(value)) >= 4294967294):
+            return None
+        tres[key] = int(value)
+    points = dict(zip(_WEIGHTED_FACTORS, weighted))
+    # Slurm subtracts %N. All values sent to the dashboard are additive.
+    points.update(site=site, nice=-nice, tres=sum(tres.values()))
+    # Individual factors are rounded, %Y truncates the sum (minimum 1).
+    # Direct priority overrides can have no reported contributions at all.
+    tolerance = (len(weighted) + len(tres) + 1) // 2
+    if (not any(points.values()) or abs(points["tres"]) >= 4294967294
+            or abs(max(1, sum(points.values())) - priority) > tolerance):
+        return None
+    return priority, points
+
+
+def _pending_priorities():
+    """One local, read-only multifactor query. Fail closed without losing squeue."""
+    try:
+        result = subprocess.run(
+            ["sprio", "--local", "--noheader", "--format=" + _SPRIO_FORMAT],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3, check=True)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    output = result.stdout
+    if not isinstance(output, str) or len(output) > 2 * 1024 * 1024 or output.count("\n") > 20000:
+        return {}
+    rows = {}
+    for line in output.splitlines():
+        if len(line) > 4096:
+            continue
+        columns = [field.strip() for field in line.split("|")]
+        if (len(columns) < 2 or not re.fullmatch(r"[1-9][0-9]{0,9}", columns[0])
+                or not _NODE_NAME.fullmatch(columns[1])):
+            continue
+        key = (columns[0], columns[1])
+        rows[key] = None if key in rows else _sprio_points(columns)
+    return rows
+
+
 def install_slurm_job_requests(module, kind):
     """Fill requests in one bulk query, including jobs beyond the source's cap."""
     if kind != "slurm" or not callable(getattr(module, "run_slurm_json", None)):
         return
     original_build_payload = module.build_payload
+    priorities, next_query = {}, 0
 
     def build_payload():
+        nonlocal priorities, next_query
         payload = original_build_payload()
         jobs = payload.get("squeue") if isinstance(payload, dict) else None
         if not isinstance(jobs, list) or not jobs:
@@ -515,6 +575,7 @@ def install_slurm_job_requests(module, kind):
             if isinstance(job, dict):
                 job.pop("qos", None)
                 job.pop("priority", None)
+                job.pop("priority_factors", None)
         try:
             report = module.run_slurm_json(["squeue", "--json"], quiet=True)
         except Exception:
@@ -528,6 +589,7 @@ def install_slurm_job_requests(module, kind):
             for identity in slurm_job_identities(raw_job):
                 # Do not choose one job when the producer gives ambiguous IDs.
                 by_id[identity] = None if identity in by_id else raw_job
+        pending = []
         for job in jobs:
             if not isinstance(job, dict):
                 continue
@@ -536,6 +598,27 @@ def install_slurm_job_requests(module, kind):
             raw_job = by_id.get(slurm_identity(job.get("job_id")))
             if raw_job is not None:
                 job.update(slurm_job_request(raw_job))
+                if job.get("job_state") not in ("PENDING", "PD") or not job.get("priority"):
+                    continue
+                # sprio %i is the scalar ID, including for individual array
+                # tasks. Resolve it through the exact squeue row, never a parent.
+                step = raw_job.get("step_id")
+                job_id = slurm_identity(raw_job.get("job_id"))
+                if not job_id and isinstance(step, dict):
+                    job_id = slurm_identity(step.get("job_id"))
+                partition = job.get("partition")
+                if (by_id.get(job_id) is raw_job and re.fullmatch(r"[1-9][0-9]{0,9}", job_id)
+                        and isinstance(partition, str) and _NODE_NAME.fullmatch(partition)
+                        and raw_job.get("partition", partition) == partition):
+                    pending.append((job, (job_id, partition)))
+        now = time.monotonic()
+        if pending and now >= next_query:
+            next_query = now + 15
+            priorities = _pending_priorities()
+        for job, key in pending:
+            match = priorities.get(key)
+            if match and match[0] == job["priority"]:
+                job["priority_factors"] = match[1]
         return payload
 
     module.build_payload = build_payload

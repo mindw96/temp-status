@@ -1,13 +1,21 @@
 'use strict';
 const demoData = {nodes: structuredClone(nodes), jobs: structuredClone(jobs), partitions: structuredClone(partitionMeta)};
 const demoRender = {nodes: renderNodes, node: showNode, job: showJob, dataInfo: showDataInfo};
-const REFRESH_INTERVAL_MS = 30000, ERROR_RETRY_BASE_MS = 120000, FRESHNESS_MS = 180000, QUOTA_RETRY_MS = 300000, MANUAL_COOLDOWN_MS = 5000;
+const REFRESH_INTERVAL_MS = 30000, DELAYED_MS = 90000, FRESHNESS_MS = 180000, MANUAL_COOLDOWN_MS = 5000;
+const REQUEST_RETRIES_MS = [15000, 30000, 60000, 120000, 300000];
+const QUOTA_RETRY_MIN_MS = 120000, QUOTA_RETRY_MAX_MS = 300000;
 const JOBS_PER_PAGE = 10;
 const liveState = {mode: 'live', snapshot: null, error: null, errorKind: null, retryAt: null, loading: false, page: 1, clockOffset: 0, lastRead: 0, lastAttemptAt: null, nextAttemptAt: 0, failureCount: 0};
-let refreshTimer, refreshControlTimer, activeRequest;
+let refreshTimer, refreshControlTimer, reportTimer, activeRequest;
+let reportTransitionAt = Infinity;
 const serverNow = () => Date.now() + liveState.clockOffset;
 const recentReport = (at, now = serverNow()) => Number.isFinite(at) && at <= now && now - at < FRESHNESS_MS;
 const fresh = at => !liveState.error && recentReport(at);
+// Retained measurements are for display only. Availability and account
+// matches must continue to require fresh() for each of their sources.
+const lastKnown = at => liveState.mode === 'live' && !!liveState.error && recentReport(at);
+const delayed = at => fresh(at) && serverNow() - at >= DELAYED_MS;
+const initialLoad = () => liveState.mode === 'live' && !liveState.snapshot && !liveState.error;
 const validNumber = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 function slurmResources(node) {
   const total = node?.cpus ?? node?.cpus_total, allocated = node?.alloc_cpus ?? node?.cpus_allocated, idle = node?.idle_cpus;
@@ -22,6 +30,8 @@ function slurmResources(node) {
 const stateNames = {R: 'RUNNING', PD: 'PENDING', CG: 'COMPLETING', S: 'SUSPENDED', CF: 'CONFIGURING', CD: 'COMPLETED', F: 'FAILED', CA: 'CANCELLED', TO: 'TIMEOUT'};
 const stateLabels = {RUNNING: 'Running', PENDING: 'Pending', COMPLETING: 'Completing', SUSPENDED: 'Suspended', CONFIGURING: 'Configuring', COMPLETED: 'Completed', FAILED: 'Failed', CANCELLED: 'Cancelled', TIMEOUT: 'Timed out'};
 const kstClock = new Intl.DateTimeFormat('en-GB', {month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Seoul'});
+const kstTime = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Seoul'});
+const timeText = at => kstTime.format(at) + ' KST';
 const clockText = at => Number.isFinite(at) ? kstClock.format(at) + ' KST' : 'Not received';
 function ageText(at) {
   if (!Number.isFinite(at)) return 'Not received';
@@ -41,12 +51,16 @@ function nodeStatus(n) {
     : rawState.replace(/[A-Za-z_]+/g, value => labels[value.toUpperCase()] || value.charAt(0).toUpperCase() + value.slice(1).toLowerCase());
   const slurmTitle = n.isCloud ? 'This server does not use Slurm.'
     : !n.slurmFresh || liveState.error ? `Slurm status is unavailable or over 3 minutes old.${rawState ? ` Last reported: ${rawState}.` : ''}`
-    : `Slurm node state: ${rawState || 'not reported'}. Independent of the server reporting status.`;
+    : `Slurm node state: ${rawState || 'not reported'}. ${rawState.endsWith('-') ? 'Planned for a higher-priority job. ' : ''}Independent of the server reporting status.`;
   return {connection, connectionTitle, slurm, slurmTitle};
 }
 function nodeStatusMarkup(n) {
   const status = nodeStatus(n);
-  return `<div class="node-status-line"><span class="node-connection is-${status.connection.toLowerCase()}" title="${esc(status.connectionTitle)}"><span class="node-status-dot" aria-hidden="true"></span><span class="sr-only">Server reporting: </span>${status.connection}</span><span class="node-slurm-state" title="${esc(status.slurmTitle)}">Slurm <span>${esc(status.slurm)}</span></span></div>`;
+  const slurmAt = liveState.snapshot?.slurm?.receivedAt;
+  const note = lastKnown(n.receivedAt) ? `Last known · ${timeText(n.receivedAt)}`
+    : delayed(n.receivedAt) ? `Delayed · ${timeText(n.receivedAt)}`
+    : !n.isCloud && lastKnown(slurmAt) ? `Last known Slurm · ${timeText(slurmAt)}` : '';
+  return `<div class="node-status-line"><span class="node-connection is-${status.connection.toLowerCase()}" title="${esc(status.connectionTitle)}"><span class="node-status-dot" aria-hidden="true"></span><span class="sr-only">Server reporting: </span>${status.connection}</span><span class="node-slurm-state" title="${esc(status.slurmTitle)}">Slurm <span>${esc(status.slurm)}</span></span></div>${note ? `<span class="report-note">${note}</span>` : ''}`;
 }
 function normalizeSnapshot(snapshot) {
   jobs = (snapshot.slurm?.data.squeue || []).map(j => ({id: String(j.job_id), name: j.name || 'Unnamed job', user: j.user || 'Unknown', state: stateNames[j.job_state] || j.job_state || 'UNKNOWN', partition: j.partition || 'Unknown', gpus: j.req_gpus || '—', elapsed: j.time || '—', target: j.node_list_or_reason || j.reason || '—', indices: [], raw: j}));
@@ -62,10 +76,11 @@ function normalizeSnapshot(snapshot) {
     if (pinnedJobs.size !== count) saveJobPrefs();
   }
   // Discard pending and stale queue entries once, before resolving every device.
-  const gpuJobs = slurmFresh ? jobs.filter(canHoldGpuAllocation) : [];
+  const gpuJobs = slurmFresh || lastKnown(snapshot.slurm?.receivedAt) ? jobs.filter(canHoldGpuAllocation) : [];
   const names = new Set([...sinfo.map(n => n.name || n.hostname), ...reported.keys()]);
   nodes = [...names].map(id => {
     const report = reported.get(id), raw = report?.data, isCloud = raw?.source_type === 'cloud', s = isCloud ? null : sinfo.find(n => (n.name || n.hostname) === id), stale = !fresh(report?.receivedAt);
+    const showReading = !stale || lastKnown(report?.receivedAt);
     const mapped = new Set(raw?.gpus?.map(g => g.slurm_gres_index));
     const hasUnknownGpuAllocation = !isCloud && gpuJobs.some(job => {
       const allocations = job.raw.gpu_allocations;
@@ -78,23 +93,48 @@ function normalizeSnapshot(snapshot) {
     const gpus = (raw?.gpus || []).map(g => {
       const util = validNumber(g.gpu_utilization), memory = validNumber(g.vram_total_mb), memoryUsed = validNumber(g.vram_total_used_mb), processes = g.processes || [];
       const observedJobRecords = isCloud || !processes.length ? [] : resolveGpuJobs(processes, gpuJobs);
-      const allocationRecords = isCloud || stale || !gpuJobs.length ? [] : resolveAllocatedGpuJobs(id, g.slurm_gres_index, gpuJobs);
+      const allocationRecords = isCloud || !showReading || !gpuJobs.length ? [] : resolveAllocatedGpuJobs(id, g.slurm_gres_index, gpuJobs);
       const jobRecords = allocationRecords.length ? allocationRecords : observedJobRecords;
-      return {index: g.id, uuid: g.uuid, model: g.gpu_name || 'Unknown model', util: !stale && !g.collection_error && util !== null && util >= 0 && util <= 100 ? util : null, memory: memory !== null && memory > 0 ? memory / 1024 : null, memoryUsed: memoryUsed !== null && memoryUsed >= 0 && (memory === null || memoryUsed <= memory) ? memoryUsed / 1024 : null, temp: null, allocated: isCloud ? processes.length > 0 : allocationRecords.length > 0, occupied: allocationRecords.length > 0 || processes.length > 0, gresIndex: g.slurm_gres_index, processes, error: g.collection_error, jobRecords, observedJobRecords, allocationRecords};
+      return {index: g.id, uuid: g.uuid, model: g.gpu_name || 'Unknown model', util: showReading && !g.collection_error && util !== null && util >= 0 && util <= 100 ? util : null, memory: memory !== null && memory > 0 ? memory / 1024 : null, memoryUsed: memoryUsed !== null && memoryUsed >= 0 && (memory === null || memoryUsed <= memory) ? memoryUsed / 1024 : null, temp: null, allocated: isCloud ? processes.length > 0 : allocationRecords.length > 0, occupied: allocationRecords.length > 0 || processes.length > 0, gresIndex: g.slurm_gres_index, processes, error: g.collection_error, jobRecords, observedJobRecords, allocationRecords};
     });
     return {id, isCloud, hasUnknownGpuAllocation, total: gpus.length, allocated: gpus.filter(g => g.allocated).length, state: isCloud ? 'CLOUD' : s?.state?.toUpperCase() || 'UNKNOWN', gpus, cpu: isCloud ? validNumber(raw.cpu_count) : s?.cpus ?? null, cpuAllocated: s?.alloc_cpus ?? null, slurmResources: slurmResources(s), receivedAt: report?.receivedAt, stale, raw, partitions: [], slurmFresh: isCloud ? null : slurmFresh};
   }).sort((a, b) => nodeOrder(a.id) - nodeOrder(b.id));
 }
+function loadingNodes() {
+  // Reserve the normal four server cards. Placeholders are decorative only.
+  const lines = '<span class="loading-line"></span>';
+  const tile = `<div class="gpu-job-row gpu-block loading-gpu">${lines.repeat(4)}</div>`;
+  return [8, 8, 4, 8].map(count => `
+    <div class="node live-node panel ds-server-card loading-node" aria-hidden="true">
+      <div class="node-summary">${lines.repeat(6)}</div>
+      <div class="gpu-jobs-summary">${tile.repeat(count)}</div>
+    </div>`).join('');
+}
 const connectionStatus = $('#connection-status');
+function reportTimes(snapshot) {
+  return [snapshot?.slurm?.receivedAt, ...(snapshot?.nodes || []).map(n => n.receivedAt)]
+    .filter(at => Number.isFinite(at) && at <= serverNow());
+}
 function renderConnection() {
   const demo = liveState.mode === 'demo', snap = liveState.snapshot, hasData = !!(snap?.slurm || snap?.nodes?.length);
-  const message = demo ? 'Sample cluster. All values and names are fictional.' : liveState.error ? `${liveState.error} ${hasData ? 'Showing last received data; live status is unavailable.' : 'Live data is unavailable.'}${liveState.errorKind === 'quota' ? ' Automatic retry within 5 minutes, or use Refresh Now.' : ''}` : !hasData ? 'Waiting for collectors. This dashboard checks for reports every 30 seconds.' : '';
+  const times = demo ? [] : reportTimes(snap);
+  const last = times.length ? Math.max(...times) : null;
+  let message = '';
+  if (demo) message = 'Sample cluster. All values and names are fictional.';
+  else if (liveState.error) {
+    const status = lastKnown(last) ? 'Last known data' : 'Live data is unavailable';
+    const retry = liveState.loading ? 'Retrying…' : `Next retry ${timeText(liveState.nextAttemptAt + liveState.clockOffset)}.`;
+    message = `${liveState.error} ${status}${last === null ? '' : ' · Last received ' + clockText(last)}. ${retry}`;
+  } else if (snap && !hasData) message = 'Waiting for collectors. This dashboard checks for reports every 30 seconds.';
   connectionStatus.textContent = message;
   connectionStatus.hidden = !message;
   $('#retry-live').onclick = () => demo ? showDataInfo() : loadSnapshot({force: true});
   renderRefreshControl();
-  const times = demo ? [] : [snap?.slurm?.receivedAt, ...(snap?.nodes || []).map(n => n.receivedAt)].filter(Number.isFinite);
-  $('.snapshot').innerHTML = `${icon('clock')}<span>${demo ? 'Sep 22, 10:40 KST · Sample' : times.length ? clockText(Math.max(...times)) : 'No reports received'}</span>`;
+  $('#node-grid').classList.toggle('is-last-known', lastKnown(last));
+  $('#node-grid').setAttribute('aria-busy', String(initialLoad()));
+  $('#job-rows').classList.toggle('is-last-known', !!snap?.slurm && !demo && !fresh(snap.slurm.receivedAt));
+  const timestamp = demo ? 'Sep 22, 10:40 KST · Sample' : initialLoad() ? 'Loading…' : last !== null ? clockText(last) : 'No reports received';
+  $('.snapshot').innerHTML = `${icon('clock')}<span>${timestamp}</span>`;
 }
 function renderRefreshControl() {
   clearTimeout(refreshControlTimer);
@@ -109,9 +149,9 @@ function renderRefreshControl() {
   }
   const remaining = liveState.lastAttemptAt === null ? 0 : Math.max(0, liveState.lastAttemptAt + MANUAL_COOLDOWN_MS - Date.now());
   button.disabled = liveState.loading || remaining > 0;
-  label.textContent = liveState.loading ? 'Refreshing…' : remaining > 0 ? `Refresh in ${Math.ceil(remaining / 1000)}s` : 'Refresh Now';
+  label.textContent = liveState.loading ? 'Refreshing…' : 'Refresh Now';
   button.title = liveState.loading ? 'A refresh is in progress.' : remaining > 0 ? 'Please wait 5 seconds between refreshes.' : 'Fetch the latest reports now. Automatically refreshes every 30 seconds.';
-  if (!document.hidden && !liveState.loading && remaining > 0) refreshControlTimer = setTimeout(renderRefreshControl, Math.min(1000, remaining));
+  if (!document.hidden && !liveState.loading && remaining > 0) refreshControlTimer = setTimeout(renderRefreshControl, remaining);
 }
 // GPU indices from Slurm GRES do not necessarily match NVML device indices.
 // Prefer verified device allocations; process IDs provide an explicit fallback.
@@ -179,61 +219,82 @@ function poolUsage(node, pool, counts) {
   const left = used !== null && limit !== null ? Math.max(0, limit - used) : null;
   return {label, used, limit, left};
 }
-function pendingPoolUsage(qos) {
-  if (hiddenRulePools.has(qos) || /_(open|cpu)$/.test(qos)) return '';
+function pendingPool(qos) {
+  if (!qos || hiddenRulePools.has(qos) || /_(open|cpu)$/.test(qos)) return null;
   const pool = currentRules()?.rules.pools.find(p => p?.qos === qos);
-  const node = ruleServers.find(([,prefix]) => qos.startsWith(prefix))?.[0];
-  if (!node || !pool) return '';
-  const counts = ruleAllocations(node, jobs.filter(canHoldGpuAllocation));
-  const {label, used, limit, left} = poolUsage(node, pool, counts);
-  return left === null ? '' : `${displayNodeName(node)} · ${label} · ${used} / ${limit} allocated · ${left} quota left`;
+  const node = ruleServers.find(([, prefix]) => qos.startsWith(prefix))?.[0];
+  if (!node || !pool) return null;
+  const usage = poolUsage(node, pool, ruleAllocations(node, jobs.filter(canHoldGpuAllocation)));
+  return usage.left === null ? null : {node, ...usage};
 }
-function gpuRulesMarkup() {
+function pendingPoolUsage(qos, pool = pendingPool(qos)) {
+  if (!pool) return '';
+  const {node, label, used, limit, left} = pool;
+  return `${displayNodeName(node)} · ${label} · ${used} / ${limit} allocated · ${left} quota left`;
+}
+function gpuRulesMarkup(target = '') {
   const heading = '<h2 id="dialog-title">GPU allocation rules</h2>';
   const snapshot = currentRules();
-  if (!snapshot) return `${heading}<p class="dialog-subtitle" role="status">Current GPU rules unavailable.</p>`;
+  if (!snapshot) {
+    const slurm = liveState.snapshot?.slurm, source = slurm?.data?.gpu_rules;
+    const message = liveState.error ? 'Refresh failed.' : !source ? 'No pool report received.'
+      : source.status !== 'ok' ? 'Pool query failed.' : 'Pool or Slurm data is out of date.';
+    const collected = Date.parse(source?.collected_at);
+    return `${heading}<p class="dialog-subtitle" role="status">Current GPU rules unavailable. ${message}</p>
+      <p class="dialog-copy">Pool report · ${esc(clockText(collected))}<br>Slurm report · ${esc(clockText(slurm?.receivedAt))}</p>`;
+  }
   const {slurm, rules, collectedAt} = snapshot;
   const activeJobs = jobs.filter(canHoldGpuAllocation);
-  return `${heading}<p class="dialog-subtitle">Pool limits · ${esc(clockText(collectedAt))}<br>Slurm allocations · ${esc(clockText(slurm.receivedAt))}</p><div class="research-groups gpu-rules">${ruleServers.map(([node, prefix]) => {
+  const group = researchGroups.find(g => g.members.includes(myUser))?.name;
+  const dates = clockText(collectedAt) === clockText(slurm.receivedAt)
+    ? `Updated ${esc(clockText(collectedAt))}` : `Limits · ${esc(clockText(collectedAt))}<br>Allocations · ${esc(clockText(slurm.receivedAt))}`;
+  return `${heading}<p class="dialog-subtitle">${dates}</p>
+    <p class="rules-note">Quota left shows the unused portion of each pool’s limit. Jobs also need available resources and sufficient priority.</p>
+    <div class="research-groups gpu-rules">${ruleServers.map(([node, prefix]) => {
     const server = nodes.find(n => n.id === node), counts = ruleAllocations(node, activeJobs);
     const name = esc(displayNodeName(node));
     const pools = rules.pools.filter(pool => typeof pool?.qos === 'string' && pool.qos.startsWith(prefix)
       && !/_(open|cpu)$/.test(pool.qos) && !hiddenRulePools.has(pool.qos));
     const rows = pools.map(pool => {
       const {label, used, limit, left} = poolUsage(node, pool, counts);
-      return `<tr><th scope="row">${esc(label)}</th><td>${used ?? '—'}</td><td>${limit ?? (pool.gpus === null ? 'Not specified' : '—')}</td><td${left > 0 ? ' class="quota-open"' : ''}>${left ?? '—'}</td></tr>`;
+      const name = gpuJobPools.get(`${node}:${pool.qos}`)?.title.replace(/ allocation$/, '');
+      const highlight = !!group && name === group;
+      return `<tr${highlight ? ' class="rule-my-group"' : ''}><th scope="row">${esc(label)}${highlight ? '<span class="sr-only"> (your group)</span>' : ''}</th><td>${used ?? '—'}</td><td>${limit ?? (pool.gpus === null ? 'Not specified' : '—')}</td><td>${left ?? '—'}</td></tr>`;
     });
     const table = rows.length ? `<table class="gpu-rule-table" aria-label="${name} GPU quotas">
       <thead><tr><th scope="col">Pool</th><th scope="col">Allocated</th><th scope="col">Limit</th><th scope="col">Quota left</th></tr></thead>
       <tbody>${rows.join('')}</tbody></table>` : '<p class="dialog-copy">No pool limit reported.</p>';
-    return `<section class="research-group"><div class="research-group-heading"><h3>${name}</h3>
+    return `<section class="research-group${target === node ? ' rule-target' : ''}" data-rule-server="${esc(node)}" tabindex="-1"><div class="research-group-heading"><h3>${name}</h3>
       <span class="gpu-rule-capacity">Slurm · ${ruleCapacity(server)}</span></div>
       ${table}${node === 'server4' ? ndmiActivity(server) : ''}</section>`;
-  }).join('')}</div>`;
+  }).join('')}</div>
+  <p class="rules-note rule-key">R&amp;R · RAG &amp; Reasoning &nbsp; / &nbsp; A&amp;D · Agent &amp; Diffusion</p>`;
 }
-function showRules() {openDialog(gpuRulesMarkup(), 'GPU RULES', 'gpu-rules');}
+function showRules(node = '') {
+  const target = ruleServers.some(([id]) => id === node) ? node : '';
+  openDialog(gpuRulesMarkup(target), 'GPU RULES', 'gpu-rules', target);
+  if (target) {
+    const section = $('#dialog-content').querySelector?.('.rule-target');
+    section?.focus({preventScroll:true});
+    section?.scrollIntoView({block:'nearest'});
+  }
+}
 function renderLiveDialog() {
   const dialog = $('#detail-dialog');
   if (!dialog.open) return;
+  const focus = window.dashboardMotion.captureFocus?.(dialog);
   const {view, detailId} = dialog.dataset;
   let html;
-  if (view === 'gpu-rules') html = gpuRulesMarkup();
+  if (view === 'gpu-rules') html = gpuRulesMarkup(detailId);
+  else if (view === 'priority') html = priorityMarkup(detailId);
   else if (view === 'job') {
     renderPinControl(jobs.find(job => job.id === detailId));
     html = jobDetailMarkup(detailId);
   }
   else if (view === 'node') html = nodeDetailMarkup(detailId);
   else return;
-  const content = $('#dialog-content');
-  const focused = document.activeElement;
-  const focusedJob = focused?.dataset?.job && content.contains(focused) ? focused : null;
-  const gpuIndex = focusedJob?.closest('[data-gpu-index]')?.dataset.gpuIndex;
-  content.innerHTML = html;
-  if (focusedJob) {
-    const replacement = [...content.querySelectorAll('[data-job]')].find(button =>
-      button.dataset.job === focusedJob.dataset.job && button.closest('[data-gpu-index]')?.dataset.gpuIndex === gpuIndex);
-    (replacement || $('#close-dialog')).focus({preventScroll: true});
-  }
+  $('#dialog-content').innerHTML = html;
+  window.dashboardMotion.restoreFocus?.(focus);
 }
 $('#show-rules')?.addEventListener('click', showRules);
 function canConfirmEmptySlot(n, g) {
@@ -247,19 +308,20 @@ function gpuJobsMarkup(n, g, compactCard = false) {
     ? `<div class="gpu-job-unlinked gpu-job-vacant" title="${esc(message)}"><span class="gpu-card-header">${idle ? '' : `<span class="gpu-job-status">${esc(message)}</span>`}${index}</span><span class="gpu-job-name gpu-job-placeholder" aria-hidden="true">&nbsp;</span><span class="sr-only">${esc(message)}</span></div>`
     : `<span class="gpu-job-empty">${esc(message)}</span>`;
   if (nodeStatus(n).connection === 'Off') return empty('Server Off · GPU unavailable', true);
+  if (n.stale && !lastKnown(n.receivedAt)) return empty('GPU data stale');
   if (g.error && !g.allocationRecords?.length) return empty('GPU report unavailable');
   if (n.isCloud) return !g.processes.length ? empty(n.stale ? 'No process in last report' : 'No process observed', !n.stale) : `${compactCard ? `<div class="gpu-card-header">${index}</div>` : ''}${cloudProcessesMarkup(n, g)}`;
   // shortcut: use the current Server4 display slots, update when the project assignment changes.
   const ndmiSlot = n.id === 'server4' && ndmiGpuIndices.includes(String(g.index));
   if (!g.jobRecords.length) {
-    if (n.stale) return empty('GPU data stale');
+    if (lastKnown(n.receivedAt)) return empty('Last report', true);
     if (!n.slurmFresh) return empty('Slurm data stale');
     if (ndmiSlot) return empty('Allocation NDMI');
     return canConfirmEmptySlot(n, g) ? empty('No allocation reported', true) : empty('Allocation unavailable');
   }
   const freshJobData = !n.stale && n.slurmFresh && nodeStatus(n).connection === 'On';
   return g.jobRecords.map((record, position) => {
-    const user = record.users.map(displayUserName).join(', ') || 'User unavailable', source = record.allocated ? 'Slurm allocated' : 'Observed process';
+    const user = record.users.map(displayUserName).join(', ') || 'User unavailable', source = (lastKnown(n.receivedAt) ? 'Last reported · ' : '') + (record.allocated ? 'Slurm allocated' : 'Observed process');
     const userLabel = record.allocated ? user : `Observed: ${user}`;
     // QoS identifies this job's pool. GPU indices and user membership do not.
     const qos = freshJobData ? record.job?.raw?.qos : null;
@@ -269,7 +331,7 @@ function gpuJobsMarkup(n, g, compactCard = false) {
     const side = badge ? `<span class="gpu-card-tags">${badge}${position === 0 ? index : ''}</span>` : position === 0 ? index : '';
     const meta = `<span class="gpu-job-meta"><span class="gpu-job-id">${record.jobId ? esc(record.jobId) : 'Job ID unavailable'}</span><span class="gpu-job-separator" aria-hidden="true">-</span><span class="gpu-job-user" title="${source} · User: ${esc(user)}">${esc(userLabel)}</span></span>`;
     const content = `${compactCard ? `<span class="gpu-card-header">${meta}${side}</span>` : meta}<span class="gpu-job-name">${esc(record.name || 'Name unavailable')}</span>`;
-    return record.job ? `<button class="gpu-job-link" data-job="${esc(record.job.id)}" data-source="${record.allocated ? 'allocation' : 'process'}" title="${source} · Job ${esc(record.jobId)} · ${esc(user)} · ${esc(record.name)}" aria-label="${source} · Job ${esc(record.jobId)}: ${esc(record.name)} by ${esc(user)}${badge ? `, ${esc(pool.title)}` : ''}, details">${content}</button>` : `<div class="gpu-job-unlinked"${record.jobId ? '' : ' data-unidentified'} title="${esc(record.name || 'No matching Slurm job information')}">${content}</div>`;
+    return record.job ? `<button class="gpu-job-link" data-job="${esc(record.job.id)}" data-source="${lastKnown(n.receivedAt) ? 'last-' : ''}${record.allocated ? 'allocation' : 'process'}" title="${source} · Job ${esc(record.jobId)} · ${esc(user)} · ${esc(record.name)}" aria-label="${source} · Job ${esc(record.jobId)}: ${esc(record.name)} by ${esc(user)}${badge ? `, ${esc(pool.title)}` : ''}, details">${content}</button>` : `<div class="gpu-job-unlinked"${record.jobId ? '' : ' data-unidentified'} title="${esc(record.name || 'No matching Slurm job information')}">${content}</div>`;
   }).join('');
 }
 function cloudProcessesMarkup(n, g) {
@@ -289,6 +351,7 @@ function cloudProcessesMarkup(n, g) {
 }
 function gpuJobsCaption(n) {
   if (nodeStatus(n).connection === 'Off') return 'Server Off · GPUs unavailable';
+  if (lastKnown(n.receivedAt)) return 'Last reported · Live status unavailable';
   if (n.stale) return 'Last observed · GPU data stale';
   if (n.isCloud) return 'Standalone · observed GPU processes';
   if (!n.slurmFresh) return 'Observed processes · Slurm data stale';
@@ -304,7 +367,7 @@ function resourceMarkup(label, value) {
   return `<div class="resource-row"><div class="resource-line"><span class="metric-label">${esc(label)}</span><strong class="metric-value">${percent(usable)}</strong></div></div>`;
 }
 function allocationStatus(n, resource) {
-  if (!n.slurmFresh) return 'Stale';
+  if (!n.slurmFresh && !lastKnown(liveState.snapshot?.slurm?.receivedAt)) return 'Stale';
   if (/DOWN|DRAIN|FAIL|MAINT|UNKNOWN|NOT_RESPONDING|POWER|REBOOT|FUTURE|\*/.test(n.state)) return 'Unavailable';
   return resource ? '' : 'Not reported';
 }
@@ -318,7 +381,7 @@ function allocationDescription(n, key) {
 }
 function allocationMarkup(n, key) {
   const resource = n.slurmResources[key], status = allocationStatus(n, resource), unit = key === 'ram' ? ' GiB' : '';
-  const value = status || `${compactGiB(resource.free)}<span class="allocation-total"> / ${compactGiB(resource.total)}${unit}</span>`;
+  const value = status || `${compactGiB(resource.free)} free<span class="allocation-total"> / ${compactGiB(resource.total)}${unit}</span>`;
   const usage = status ? null : resource.allocated * 100 / resource.total;
   const bar = usageMeterMarkup(`${key.toUpperCase()} allocated`, usage, 'classic-only allocation-meter');
   return `<div class="resource-row" title="${esc(allocationDescription(n, key))}"><div class="resource-line"><span class="metric-label">${key.toUpperCase()}</span><strong class="metric-value">${value}</strong></div>${bar}</div>`;
@@ -337,9 +400,12 @@ function gpuMetricMarkup(label, value) {
   const meter = usageMeterMarkup(label, usable, 'gpu-meter');
   return `<div class="gpu-metric"><span class="gpu-metric-label">${esc(label)}</span>${meter}<span class="gpu-metric-value"><strong>${percent(usable)}</strong></span></div>`;
 }
+function gpuFocusAttributes(n, g) {
+  return `data-gpu-index="${esc(g.index)}" data-gpu-server="${esc(n.id)}"${g.uuid ? ` data-gpu-uuid="${esc(g.uuid)}"` : ''}`;
+}
 function gpuBlockMarkup(n, g) {
   const offline = nodeStatus(n).connection === 'Off';
-  const available = !offline && !n.stale && !g.error;
+  const available = !offline && (!n.stale || lastKnown(n.receivedAt)) && !g.error;
   const occupied = !offline && !n.stale && ((!n.isCloud && n.slurmFresh && g.allocated) || (!g.error && g.processes.length > 0));
   const mine = myUser && !offline && n.slurmFresh && g.allocationRecords?.some(record => record.job?.raw?.user === myUser);
   const unallocated = available && !occupied && canConfirmEmptySlot(n, g);
@@ -347,30 +413,40 @@ function gpuBlockMarkup(n, g) {
   const memoryAvailable = available && validNumber(g.memoryUsed) !== null && validNumber(g.memory) !== null && g.memory > 0 && g.memoryUsed >= 0 && g.memoryUsed <= g.memory;
   const vramPercent = memoryAvailable ? g.memoryUsed / g.memory * 100 : null;
   const capacity = memoryAvailable ? `(${compactGiB(g.memoryUsed)} / ${compactGiB(g.memory)} GiB)` : '';
-  return `<div class="gpu-job-row gpu-block${offline ? ' is-offline' : ''}${occupied ? ' occupied' : ''}${unallocated ? ' unallocated' : ''}${mine ? ' my-gpu' : ''}" data-gpu-index="${esc(g.index)}"${offline ? ' aria-disabled="true" title="Server Off · GPU unavailable"' : ''}><div class="gpu-job-items">${gpuJobsMarkup(n, g, true)}</div><div class="gpu-metrics">${gpuMetricMarkup('UTIL', util)}${gpuMetricMarkup('VRAM', vramPercent)}<span class="gpu-memory">${esc(capacity)}</span></div></div>`;
+  return `<div class="gpu-job-row gpu-block${offline ? ' is-offline' : ''}${occupied ? ' occupied' : ''}${unallocated ? ' unallocated' : ''}${mine ? ' my-gpu' : ''}" ${gpuFocusAttributes(n, g)}${offline ? ' aria-disabled="true" title="Server Off · GPU unavailable"' : ''}><div class="gpu-job-items">${gpuJobsMarkup(n, g, true)}</div><div class="gpu-metrics">${gpuMetricMarkup('UTIL', util)}${gpuMetricMarkup('VRAM', vramPercent)}<span class="gpu-memory">${esc(capacity)}</span></div></div>`;
 }
-function storageMarkup(n) {
+function storageMarkup(n, detailed = false) {
+  const stale = n.stale && !lastKnown(n.receivedAt);
   const raw = n.raw || {};
   const disks = [
     {label: 'Main disk', path: raw.disk_path, total: raw.total_disk_gb, free: raw.free_disk_gb, used: raw.used_disk_gb},
     {label: 'Data disk', path: raw.subdisk_path, total: raw.total_subdisk_gb, free: raw.free_subdisk_gb, used: raw.used_subdisk_gb}
   ].filter(disk => disk.path || [disk.total, disk.free, disk.used].some(value => validNumber(value) !== null));
-  return `<div class="node-storage ${n.stale ? 'is-stale' : ''}" aria-label="Storage capacity: percent used, free / total GiB">${disks.length ? disks.map(disk => {
+  return `<div class="node-storage ${stale ? 'is-stale' : ''}" aria-label="Storage usage and available space">${disks.length ? disks.map(disk => {
     const total = validNumber(disk.total) !== null && disk.total > 0 ? disk.total : null;
-    // Use the collector's available space. Total minus used can include space
-    // reserved by the filesystem that ordinary users cannot write to.
     const free = validNumber(disk.free) !== null && disk.free >= 0 && (total === null || disk.free <= total) ? disk.free : null;
     const used = validNumber(disk.used) !== null && disk.used >= 0 && total !== null && disk.used <= total ? disk.used : null;
-    const usagePercent = used === null ? null : used / total * 100;
-    const usage = percent(usagePercent);
-    const capacity = `${free === null ? '—' : compactGiB(free)} / ${total === null ? '—' : compactGiB(total)} GiB`;
-    const description = n.stale ? 'Stale report · Awaiting fresh data' : `${usage} used · ${capacity} free / total${free === null || total === null ? ' · Not reported' : ''}`;
-    return `<div class="storage-disk"><div class="storage-row" title="${esc(description)}"><span class="storage-label"><span>${disk.label}:</span> <span class="storage-path" title="${esc(disk.path || 'Path not reported')}">${esc(disk.path || '—')}</span></span><span class="storage-values">${n.stale ? '<span class="storage-stale">Stale report</span>' : `<strong>${usage}</strong> <span>(${capacity})</span>`}</span></div>${usageMeterMarkup(`${disk.label} usage`, n.stale ? null : usagePercent, 'storage-meter')}</div>`;
-  }).join('') : `<p class="storage-empty">${n.stale ? 'Awaiting fresh data' : 'Not reported'}</p>`}</div>`;
+    // Match the collector's df-style ratio. Reserved blocks cannot be used
+    // by lab members. Allow one-decimal rounding in the three measurements.
+    const capacity = used !== null && free !== null && used + free <= total + 0.2 ? used + free : null;
+    const value = !stale && capacity > 0 ? used / capacity * 100 : null;
+    const usage = value === null ? '—' : (value > 99 && value < 100 ? (value > 99.9 ? '>99.9%' : value.toFixed(1) + '%') : percent(value));
+    const space = v => v === null ? 'Not reported' : `${compactGiB(v)} GiB`;
+    const description = stale ? 'Stale report · Awaiting fresh data' : `${usage} of usable space used · ${space(free)} free · ${space(total)} total`;
+    const detail = detailed && !stale ? `<span class="storage-detail">${space(used)} used · ${space(total)} total capacity</span>` : '';
+    const reading = stale ? '<span class="storage-stale">Stale report</span>'
+      : `<strong>${usage} used</strong> · <span>${free === null ? '—' : space(free)} free</span>`;
+    return `<div class="storage-disk"><div class="storage-row" title="${esc(description)}"><span class="storage-label"><span>${disk.label}<span class="storage-colon">:</span></span> <span class="storage-path" title="${esc(disk.path || 'Path not reported')}">${esc(disk.path || '—')}</span></span><span class="storage-values">${reading}</span></div>${usageMeterMarkup(`${disk.label} usable space used`, value, 'storage-meter')}${detail}</div>`;
+  }).join('') : `<p class="storage-empty">${stale ? 'Awaiting fresh data' : 'Not reported'}</p>`}</div>`;
 }
 renderNodes = function() {
-  $('#classic-node-count').textContent = liveState.error ? 'Connection lost' : `${nodes.filter(n => !n.isCloud).length} local`;
-  if (liveState.mode === 'demo') return demoRender.nodes();
+  const focus = window.dashboardMotion.captureFocus?.($('#node-grid'));
+  $('#classic-node-count').textContent = initialLoad() ? 'Loading…' : liveState.error ? 'Unknown' : `${nodes.filter(n => !n.isCloud).length} local`;
+  if (liveState.mode === 'demo') {
+    demoRender.nodes();
+    window.dashboardMotion.restoreFocus?.(focus);
+    return;
+  }
   const previousMeters = window.dashboardMotion.captureMeters?.($('#node-grid'));
   $('#node-grid').innerHTML = nodes.length ? nodes.map(n => {
     const modelLabel = nodeGpuModelLabel(n), status = nodeStatus(n);
@@ -388,35 +464,93 @@ renderNodes = function() {
       </button>
       ${n.gpus.length ? `<div class="gpu-jobs-summary">${gpuJobsCaptionMarkup(n)}${n.gpus.map(g => gpuBlockMarkup(n, g)).join('')}</div>` : ''}
     </article>`;
-  }).join('') : `<div class="waiting-nodes"><span class="small-icon">${icon('server')}</span><h3>${liveState.error ? 'Cluster data is unavailable' : 'Waiting for node reports'}</h3><p>${liveState.error ? 'The last request failed. The dashboard will retry automatically.' : 'Received node reports will appear here automatically.'}</p><button id="waiting-help">Collector details ↗</button></div>`;
+  }).join('') : initialLoad() ? loadingNodes() : `<div class="waiting-nodes"><span class="small-icon">${icon('server')}</span><h3>${liveState.error ? 'Cluster data is unavailable' : 'Waiting for node reports'}</h3><p>${liveState.error ? 'The last request failed. The dashboard will retry automatically.' : 'Received node reports will appear here automatically.'}</p><button id="waiting-help">Collector details ↗</button></div>`;
   $('#waiting-help')?.addEventListener('click', showDataInfo);
   window.dashboardMotion.animateMeters?.($('#node-grid'), previousMeters);
+  window.dashboardMotion.restoreFocus?.(focus);
 };
+const priorityLabels = {
+  site: ['Site policy', 'Points assigned by the cluster’s local scheduling policy.'],
+  age: ['Waiting time', 'Earned while eligible to run. Waiting on a dependency may pause this.'],
+  fairshare: ['Fair share', 'Based on past resource usage and assigned shares.'],
+  qos: ['QoS', 'Priority assigned to the job’s quality of service.'],
+  partition: ['Partition', 'Priority assigned to this partition.'],
+  association: ['Association', 'Priority assigned to the user and account combination.'],
+  job_size: ['Job size', 'Based on the size of the requested allocation.'],
+  tres: ['Resources', 'Weighted contributions from requested resources.'],
+  nice: ['Nice adjustment', 'The net effect of Slurm’s scheduling preference adjustment.']
+};
+function showPriority(id) {
+  openDialog(priorityMarkup(id), 'SLURM · PRIORITY', 'priority', id);
+}
+function priorityMarkup(id) {
+  const job = jobs.find(j => j.id === id);
+  const score = job && pendingPriorityScore(job);
+  if (score == null) {
+    const message = !fresh(liveState.snapshot?.slurm?.receivedAt) ? 'Waiting for a fresh Slurm report.'
+      : !job || !jobIsPending(job) ? 'This job is no longer pending.' : 'Slurm did not report a score for this job.';
+    return `<h2 id="dialog-title">Job priority</h2><p class="dialog-subtitle">Job ${esc(id)}</p><p role="status">${message}</p>`;
+  }
+  const factors = job.raw.priority_factors;
+  const keys = Object.keys(priorityLabels);
+  const complete = score > 0 && factors && keys.every(key => Number.isSafeInteger(factors[key]));
+  const entries = complete ? keys.filter(key => factors[key] !== 0) : [];
+  const points = score.toLocaleString('en-US');
+  const heading = `<h2 id="dialog-title">Priority breakdown</h2>
+    <p class="dialog-subtitle">Job ${esc(id)} · ${esc(job.partition)} · ${esc(displayUserName(job.user))}</p>
+    <div class="priority-score"><span>Slurm priority</span><strong>${points}</strong></div>`;
+  const reason = pendingReason(job);
+  const queue = `<div class="priority-reason"><strong>${esc(reason.label)}</strong><p>${esc(reason.explanation)}</p></div>`;
+  if (!entries.length) {
+    const note = score === 0 ? 'Slurm reported zero priority. No weighted breakdown is available.'
+      : 'Slurm reported the total score only. No matching breakdown was available at the last check.';
+    return `${heading}<p class="priority-note">${note}</p>${queue}`;
+  }
+  const sum = entries.reduce((total, key) => total + factors[key], 0);
+  const rows = entries.map(key => {
+    const [name, description] = priorityLabels[key];
+    const value = factors[key].toLocaleString('en-US', {signDisplay:'always'});
+    return `<div><dt>${name}<span>${description}</span></dt><dd>${value}</dd></div>`;
+  }).join('');
+  const rounding = sum === score ? '' : score === 1 && sum < 1
+    ? '<p class="priority-note">Slurm applies a minimum priority of 1 to this weighted score.</p>'
+    : '<p class="priority-note">Slurm displays rounded contributions. Its reported total takes precedence.</p>';
+  return `${heading}<dl class="priority-factors">${rows}</dl>${rounding}${queue}
+    <p class="priority-note">Higher scores receive preference. Resource limits and dependencies can still delay a job.</p>`;
+}
+function priorityCell(job) {
+  const score = pendingPriority(job);
+  return score ? `<button type="button" class="job-priority-button" data-job="${esc(job.id)}" aria-haspopup="dialog" aria-label="Job ${esc(job.id)} priority ${score}, show breakdown" title="Show priority breakdown">${score}</button>` : '—';
+}
 function pendingPriority(job) {
   return pendingPriorityScore(job)?.toLocaleString('en-US') ?? '';
 }
 renderJobs = function() {
+  const focus = window.dashboardMotion.captureFocus?.($('#job-rows'));
   const previousRows = window.dashboardMotion.captureRows?.($('#job-rows'));
   renderJobFilters();
   renderJobSort();
   const all = jobsForFilterCounts(), rows = filteredJobs(all), pages = Math.max(1, Math.ceil(rows.length / JOBS_PER_PAGE)), hasSlurm = liveState.mode === 'demo' || !!liveState.snapshot?.slurm;
   const slurm = liveState.snapshot?.slurm, stale = liveState.mode === 'live' && !!slurm && !fresh(slurm.receivedAt);
   const warning = $('#jobs-freshness');
-  warning.hidden = !stale;
-  warning.textContent = stale ? `Current queue unavailable · Last reported: ${clockText(slurm.receivedAt)}` : '';
+  const slowQueue = liveState.mode === 'live' && delayed(slurm?.receivedAt);
+  warning.hidden = !stale && !slowQueue;
+  warning.textContent = stale ? `Current queue unavailable · Last reported: ${clockText(slurm.receivedAt)}`
+    : slowQueue ? `Delayed · Last Slurm report ${clockText(slurm.receivedAt)}` : '';
   liveState.page = Math.min(liveState.page, pages);
   const visible = rows.slice((liveState.page - 1) * JOBS_PER_PAGE, liveState.page * JOBS_PER_PAGE);
   $('#job-count').textContent = hasSlurm && !stale ? all.length : '—';
   $('#total-jobs').textContent = hasSlurm && !stale ? all.length : '—';
   $('#running-jobs').textContent = hasSlurm && !stale ? all.filter(j => j.state === 'RUNNING').length : '—';
   $('#pending-jobs').textContent = hasSlurm && !stale ? all.filter(j => j.state === 'PENDING').length : '—';
-  $('#job-rows').innerHTML = visible.length ? visible.map(j => `<tr data-motion-row="${esc(j.id)}"><td class="mono">${esc(j.id)}</td><td class="job-name-cell"><button class="job-name" data-job="${esc(j.id)}" title="${esc(j.name)}">${pinnedJobs.size && pinnedJobs.has(jobKey(j)) ? '<span class="pinned-marker" role="img" aria-label="Pinned">★</span> ' : ''}${esc(j.name)}</button></td><td><span class="job-user">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">${esc(pendingPriority(j) || '—')}</td><td class="mono">${esc(j.gpus)}</td><td class="job-target-cell ${j.state === 'PENDING' ? 'pending-reason' : 'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${esc(j.id)}" aria-label="Job ${esc(j.id)} details">${icon('arrow')}</button></td></tr>`).join('') : `<tr><td colspan="7" class="empty-state">${liveState.mode === 'live' && !liveState.snapshot?.slurm ? liveState.error ? 'Slurm data is unavailable while the request is failing.' : 'Waiting for Slurm reports.' : jobs.length === 0 ? (stale ? 'No jobs in the last received report.' : 'No jobs in the latest report.') : 'No matching jobs. Try another search or filter.'}</td></tr>`;
-  $('#result-count').textContent = hasSlurm ? `${rows.length} ${stale ? 'last reported jobs' : 'jobs'} · Showing ${visible.length ? ((liveState.page - 1) * JOBS_PER_PAGE + 1) + '–' + Math.min(liveState.page * JOBS_PER_PAGE, rows.length) : 0}` : liveState.error ? 'Slurm data unavailable' : 'Waiting for Slurm reports';
+  $('#job-rows').innerHTML = visible.length ? visible.map(j => `<tr data-motion-row="${esc(j.id)}"><td class="mono">${esc(j.id)}</td><td class="job-name-cell"><button class="job-name" data-job="${esc(j.id)}" title="${esc(j.name)}">${pinnedJobs.size && pinnedJobs.has(jobKey(j)) ? '<span class="pinned-marker" role="img" aria-label="Pinned">★</span> ' : ''}${esc(j.name)}</button></td><td><span class="job-user">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">${priorityCell(j)}</td><td class="mono">${esc(j.gpus)}</td><td class="job-target-cell ${j.state === 'PENDING' ? 'pending-reason' : 'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${esc(j.id)}" aria-label="Job ${esc(j.id)} details">${icon('arrow')}</button></td></tr>`).join('') : `<tr><td colspan="7" class="empty-state">${initialLoad() ? 'Loading…' : liveState.mode === 'live' && !liveState.snapshot?.slurm ? liveState.error ? 'Slurm data is unavailable while the request is failing.' : 'Waiting for Slurm reports.' : jobs.length === 0 ? (stale ? 'No jobs in the last received report.' : 'No jobs in the latest report.') : 'No matching jobs. Try another search or filter.'}</td></tr>`;
+  $('#result-count').textContent = hasSlurm ? `${rows.length} ${stale ? 'last reported jobs' : 'jobs'} · Showing ${visible.length ? ((liveState.page - 1) * JOBS_PER_PAGE + 1) + '–' + Math.min(liveState.page * JOBS_PER_PAGE, rows.length) : 0}` : initialLoad() ? 'Loading…' : liveState.error ? 'Slurm data unavailable' : 'Waiting for Slurm reports';
   $('#page-number').textContent = `${liveState.page} / ${pages}`;
   $('#prev-page').disabled = liveState.page === 1;
   $('#next-page').disabled = liveState.page === pages;
   document.querySelectorAll('.jobs-tabs [data-state]').forEach(b => {b.classList.toggle('active', b.dataset.state === state.jobState); b.setAttribute('aria-pressed', String(b.dataset.state === state.jobState));});
   window.dashboardMotion.animateRows?.($('#job-rows'), previousRows);
+  window.dashboardMotion.restoreFocus?.(focus);
   return rows;
 };
 showNode = function(id) {
@@ -428,12 +562,12 @@ function nodeDetailMarkup(id) {
   const n = nodes.find(n => n.id === id);
   if (!n) return `<h2 id="dialog-title">${esc(displayNodeName(id))}</h2><p class="dialog-subtitle" role="status">Node report unavailable.</p>`;
   const offline = nodeStatus(n).connection === 'Off';
-  const memory = n.raw;
-  const context = n.isCloud ? 'Standalone cloud node · no Slurm' : `${n.state}${n.slurmFresh ? '' : ' · Slurm data stale'}`;
+  const memory = !n.stale || lastKnown(n.receivedAt) ? n.raw : null;
+  const context = n.isCloud ? 'Standalone cloud node · no Slurm' : `${n.state.endsWith('-') ? n.state.slice(0, -1) + ' · Planned for a higher-priority job' : n.state}${n.slurmFresh ? '' : ' · Slurm data stale'}`;
   const cpuDetail = n.isCloud ? detailItem('CPU cores', n.cpu ?? 'Not reported') : detailItem('Slurm CPU allocation', allocationDescription(n, 'cpu')) + detailItem('Slurm RAM allocation', allocationDescription(n, 'ram'));
-  return `<h2 id="dialog-title">${esc(displayNodeName(n.id))}</h2><p class="dialog-subtitle">${esc(context)} · ${esc(ageText(n.receivedAt))}</p><dl class="detail-grid">${detailItem('GPU report', n.stale ? liveState.error ? 'Live refresh unavailable; last report shown' : 'Missing or over 3 minutes old' : 'Fresh report')}${cpuDetail}${detailItem('Host RAM', memory?.ram_used_gb !== null && memory?.ram_used_gb !== undefined ? `${memory.ram_used_gb} / ${memory.ram_total_gb} GiB${n.stale ? ' (stale)' : ''}` : 'Not reported')}${detailItem('Report received at', clockText(n.receivedAt))}</dl>
-    ${storageMarkup(n)}
-    ${gpuJobsCaptionMarkup(n)}<div class="dialog-gpus with-jobs">${n.gpus.map(g => `<div data-gpu-index="${esc(g.index)}" class="dialog-gpu ${offline || g.util === null ? 'gpu-offline' : ''}"><strong>GPU ${esc(g.index)}</strong><span>Compute ${percent(offline ? null : g.util)}</span><span>${offline || g.memoryUsed === null || g.memory === null || n.stale || g.error ? 'VRAM —' : `VRAM ${g.memoryUsed.toFixed(1)} / ${g.memory.toFixed(1)} GiB`}</span><div class="dialog-gpu-jobs"><span class="gpu-jobs-label">${n.isCloud ? 'User / Processes' : 'Job ID · User / Job name'}</span>${gpuJobsMarkup(n, g)}</div></div>`).join('')}</div>
+  return `<h2 id="dialog-title">${esc(displayNodeName(n.id))}</h2><p class="dialog-subtitle">${esc(context)} · ${esc(ageText(n.receivedAt))}</p><dl class="detail-grid">${detailItem('GPU report', lastKnown(n.receivedAt) ? 'Last report · Refresh unavailable' : n.stale ? 'Missing or over 3 minutes old' : 'Fresh report')}${cpuDetail}${detailItem('Host RAM', memory?.ram_used_gb !== null && memory?.ram_used_gb !== undefined ? `${memory.ram_used_gb} / ${memory.ram_total_gb} GiB${n.stale ? ' (last known)' : ''}` : 'Not reported')}${detailItem('Report received at', clockText(n.receivedAt))}</dl>
+    ${storageMarkup(n, true)}
+    ${gpuJobsCaptionMarkup(n)}<div class="dialog-gpus with-jobs">${n.gpus.map(g => `<div ${gpuFocusAttributes(n, g)} class="dialog-gpu ${offline || g.util === null ? 'gpu-offline' : ''}"><strong>GPU ${esc(g.index)}</strong><span>Compute ${percent(offline ? null : g.util)}</span><span>${offline || g.memoryUsed === null || g.memory === null || (n.stale && !lastKnown(n.receivedAt)) || g.error ? 'VRAM —' : `VRAM ${g.memoryUsed.toFixed(1)} / ${g.memory.toFixed(1)} GiB`}</span><div class="dialog-gpu-jobs"><span class="gpu-jobs-label">${n.isCloud ? 'User / Processes' : 'Job ID · User / Job name'}</span>${gpuJobsMarkup(n, g)}</div></div>`).join('')}</div>
     `;
 }
 function requestedRam(job) {
@@ -451,15 +585,41 @@ function requestedRam(job) {
   const scopeLabel = {total: /^\d+_\[/.test(job.job_id || '') ? ' per array task' : ' total', node: ' per node', cpu: ' per CPU'}[scope] || '';
   return `${value.toLocaleString('en-US', {maximumFractionDigits: 3})} ${label}${scopeLabel}`;
 }
-// The collector sends a canonical Slurm duration, never elapsed time or a date.
-function requestedTimeLimit(job) {
-  const value = job?.time_limit;
-  if (value === 'UNLIMITED') return 'Unlimited';
-  if (typeof value !== 'string') return 'Not reported';
-  const match = value.match(/^(?:(\d{1,7})-)?([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/);
-  if (!match) return 'Not reported';
-  const amounts = [Number(match[1] || 0), ...match.slice(2).map(Number)];
-  return amounts.map((amount, index) => amount ? `${amount} ${['day', 'hour', 'minute', 'second'][index]}${amount === 1 ? '' : 's'}` : '').filter(Boolean).join(' ') || '0 seconds';
+// A submitted limit always contains hours. squeue can shorten elapsed time
+// to minutes and seconds. Treat malformed durations as unknown, never zero.
+function durationSeconds(input, limit = false) {
+  if (typeof input !== 'string') return null;
+  const full = input.match(/^(?:(\d{1,7})-)?(\d{1,3}):([0-5]\d):([0-5]\d)$/);
+  if (full) {
+    const [, d, h, m, s] = full;
+    if ((limit && h.length !== 2) || ((limit || d !== undefined) && +h > 23)) return null;
+    return ((Number(d || 0) * 24 + +h) * 60 + +m) * 60 + +s;
+  }
+  const short = !limit && input.match(/^([0-5]?\d):([0-5]\d)$/);
+  return short ? Number(short[1]) * 60 + +short[2] : null;
+}
+function durationText(seconds) {
+  if (seconds === null) return 'Not reported';
+  const units = [[86400, 'd'], [3600, 'h'], [60, 'm'], [1, 's']];
+  const chunks = [];
+  for (const [size, unit] of units) {
+    const count = Math.floor(seconds / size);
+    if (count) chunks.push(count + unit);
+    seconds %= size;
+  }
+  return chunks.join(' ') || '0s';
+}
+function runtimeDetails(job, report) {
+  const limit = durationSeconds(job.raw.time_limit, true);
+  const elapsed = durationSeconds(job.elapsed);
+  const requested = job.raw.time_limit === 'UNLIMITED' ? 'Unlimited' : durationText(limit);
+  const rows = detailItem('Requested time limit', requested)
+    + detailItem('Elapsed', jobIsPending(job) ? 'Not started' : durationText(elapsed));
+  if (job.state !== 'RUNNING' || limit === null || limit <= 0 || elapsed === null || !fresh(report)) return rows;
+  const left = limit - elapsed;
+  if (left <= 0) return rows + detailItem('Time remaining', 'Limit reached');
+  const end = report + left * 1000;
+  return rows + detailItem('Time remaining at report', durationText(left)) + detailItem('Time limit reached at (est.)', clockText(end));
 }
 showJob = function(id) {
   if (liveState.mode === 'demo') return demoRender.job(id);
@@ -477,7 +637,7 @@ function jobDetailMarkup(id) {
     ? `${allocatedDevices.join(', ')} (${allocatedDevices.length} of ${allocatedCount} mapped)`
     : allocatedDevices.join(', ');
   const observed = freshNodes.flatMap(n => n.gpus.filter(g => !g.error && g.observedJobRecords.some(record => record.job?.id === j.id)).map(g => `${displayNodeName(n.id)} / GPU ${g.index}`));
-  return `<h2 id="dialog-title">${esc(j.name)}</h2><p class="dialog-subtitle">Job ${esc(j.id)} · ${esc(displayUserName(j.user))}${slurmFresh ? '' : ' · Slurm data stale'}</p><dl class="detail-grid">${pendingReasonDetail(j)}${detailItem('State', stateLabels[j.state] || j.state)}${detailItem('Partition', j.partition)}${detailItem('Requested GPUs', j.gpus)}${detailItem('Slurm allocated GPUs', j.state === 'PENDING' ? 'Not allocated yet' : j.raw.alloc_gpus || 'Not reported')}${detailItem('Requested time limit', requestedTimeLimit(j.raw))}${detailItem('Elapsed', j.state === 'PENDING' ? 'Not started' : j.elapsed)}${j.state === 'PENDING' ? '' : detailItem('Assigned nodes', displayNodeList(j.target))}${priority ? detailItem('Slurm priority', priority) : ''}${j.state === 'PENDING' ? detailItem('Requested nodes', displayNodeList(requestedNodeList(j)) || 'Not specified') : ''}${detailItem('Requested CPUs', j.raw.req_cpus || 'Not reported')}${detailItem('Requested RAM', requestedRam(j.raw))}${detailItem('Allocated GPU devices', slurmFresh ? mappedDevices || (j.state === 'PENDING' ? 'Not allocated yet' : 'Device mapping unavailable') : 'Unavailable while Slurm data is stale')}${detailItem('GPUs with observed processes', slurmFresh ? observed.length ? `${observed.length} ${observed.length === 1 ? 'GPU' : 'GPUs'} · ${observed.join(', ')}` : 'No current process match' : 'Unavailable while Slurm data is stale')}${detailItem('Slurm report received at', clockText(liveState.snapshot?.slurm?.receivedAt))}</dl>`;
+  return `<h2 id="dialog-title">${esc(j.name)}</h2><p class="dialog-subtitle">Job ${esc(j.id)} · ${esc(displayUserName(j.user))}${slurmFresh ? '' : ' · Slurm data stale'}</p><dl class="detail-grid">${pendingReasonDetail(j)}${detailItem('State', stateLabels[j.state] || j.state)}${detailItem('Partition', j.partition)}${detailItem('Requested GPUs', j.gpus)}${detailItem('Slurm allocated GPUs', j.state === 'PENDING' ? 'Not allocated yet' : j.raw.alloc_gpus || 'Not reported')}${runtimeDetails(j, liveState.snapshot?.slurm?.receivedAt)}${j.state === 'PENDING' ? '' : detailItem('Assigned nodes', displayNodeList(j.target))}${priority ? detailItem('Slurm priority', priority) : ''}${j.state === 'PENDING' ? detailItem('Requested nodes', displayNodeList(requestedNodeList(j)) || 'Not specified') : ''}${detailItem('Requested CPUs', j.raw.req_cpus || 'Not reported')}${detailItem('Requested RAM', requestedRam(j.raw))}${detailItem('Allocated GPU devices', slurmFresh ? mappedDevices || (j.state === 'PENDING' ? 'Not allocated yet' : 'Device mapping unavailable') : 'Unavailable while Slurm data is stale')}${detailItem('GPUs with observed processes', slurmFresh ? observed.length ? `${observed.length} ${observed.length === 1 ? 'GPU' : 'GPUs'} · ${observed.join(', ')}` : 'No current process match' : 'Unavailable while Slurm data is stale')}${detailItem('Slurm report received at', clockText(liveState.snapshot?.slurm?.receivedAt))}</dl>`;
 }
 showDataInfo = function() {
   openDialog('<h2 id="dialog-title">Collector connection</h2><p class="dialog-subtitle">Live reports from your node and Slurm collectors.</p><div class="dialog-copy"><p>Node reports arrive at <code>POST /api/report/node</code> and Slurm reports at <code>POST /api/report/slurm</code>, authenticated with the collectors\' reporting token.</p><p>The dashboard updates every 30 seconds while this tab is visible. Background tabs pause updates and refresh on return. Reports older than 3 minutes are marked stale. Failed refreshes retain the last received reports with stale status. Missing metrics are shown as unavailable rather than zero. During a daily database limit, automatic retries are spaced up to 5 minutes apart; Refresh Now checks immediately, with at least 5 seconds between requests.</p><p>GPU owners come from Slurm device allocations and each node\'s verified device mapping. Cards show the allocated user and job even without GPU processes; utilization and VRAM remain measured values. When allocation information is unavailable, process matches are explicitly labeled as observed.</p><p>Standalone cloud nodes show GPU users and process counts independently of the lab Slurm queue.</p></div>', 'DATA SOURCE');
@@ -487,6 +647,37 @@ function scheduleSnapshotRefresh(at = liveState.nextAttemptAt, resume = false) {
   clearTimeout(refreshTimer);
   if (document.hidden || liveState.mode !== 'live') return;
   refreshTimer = setTimeout(() => loadSnapshot({resume}), Math.max(0, at - Date.now()));
+}
+// Wake only when a report changes state, even if the next request is minutes
+// away or the current one is still in flight. This never starts another fetch.
+function scheduleReportUpdate() {
+  clearTimeout(reportTimer);
+  if (document.hidden || liveState.mode !== 'live' || !liveState.snapshot) return;
+  const now = serverNow();
+  const changes = reportTimes(liveState.snapshot).map(at =>
+    !liveState.error && now < at + DELAYED_MS ? at + DELAYED_MS : at + FRESHNESS_MS);
+  const rules = currentRules();
+  if (rules) changes.push(rules.collectedAt + FRESHNESS_MS);
+  reportTransitionAt = Math.min(...changes.filter(at => at > now));
+  if (Number.isFinite(reportTransitionAt)) reportTimer = setTimeout(updateReportAges, reportTransitionAt - now);
+}
+function updateReportAges() {
+  if (document.hidden || liveState.mode !== 'live') return;
+  scheduleReportUpdate();
+  if (liveState.snapshot) normalizeSnapshot(liveState.snapshot);
+  render();
+}
+function checkReportAges() {
+  // After the computer sleeps, a suspended timer may be late even if the
+  // active tab never became hidden.
+  if (serverNow() >= reportTransitionAt) updateReportAges();
+}
+function retryDelay() {
+  if (liveState.errorKind === 'incomplete') return REFRESH_INTERVAL_MS;
+  if (liveState.errorKind === 'quota') {
+    return Math.min(QUOTA_RETRY_MAX_MS, Math.max(QUOTA_RETRY_MIN_MS, liveState.retryAt - serverNow()));
+  }
+  return REQUEST_RETRIES_MS[Math.min(liveState.failureCount - 1, REQUEST_RETRIES_MS.length - 1)];
 }
 function validSnapshot(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.nodes) || (snapshot.history !== undefined && !Array.isArray(snapshot.history))) return false;
@@ -511,6 +702,7 @@ function missingRecentReports(snapshot) {
 }
 async function loadSnapshot({force = false, resume = false} = {}) {
   if (document.hidden || liveState.loading || liveState.mode !== 'live') return;
+  checkReportAges();
   const cooldownUntil = liveState.lastAttemptAt === null ? 0 : liveState.lastAttemptAt + MANUAL_COOLDOWN_MS;
   const allowedAt = Math.max(force || resume ? cooldownUntil : 0, !force && (!resume || liveState.error) ? liveState.nextAttemptAt : 0);
   if (Date.now() < allowedAt) {
@@ -521,7 +713,8 @@ async function loadSnapshot({force = false, resume = false} = {}) {
   clearTimeout(refreshTimer);
   liveState.loading = true;
   liveState.lastAttemptAt = Date.now();
-  renderRefreshControl();
+  if (liveState.error) renderConnection();
+  else renderRefreshControl();
   const request = {controller: new AbortController(), paused: false};
   activeRequest = request;
   const timer = setTimeout(() => request.controller.abort(), 10000);
@@ -531,7 +724,7 @@ async function loadSnapshot({force = false, resume = false} = {}) {
     if (request.paused) return;
     if (!response.ok) {
       if (response.status === 503 && snapshot?.error === 'storage_quota_exceeded') {
-        const now = Date.now(), nextUtcDay = Math.floor(now / 86400000) * 86400000 + 86400000;
+        const now = serverNow(), nextUtcDay = Math.floor(now / 86400000) * 86400000 + 86400000;
         const retryAt = Number.isFinite(snapshot.retry_at) && snapshot.retry_at > now && snapshot.retry_at <= now + 2 * 86400000 ? snapshot.retry_at : nextUtcDay;
         throw Object.assign(new Error(), {publicMessage: `Daily database limit reached. Resets ${clockText(retryAt)}.`, kind: 'quota', retryAt});
       }
@@ -556,9 +749,9 @@ async function loadSnapshot({force = false, resume = false} = {}) {
       liveState.error = error?.name === 'AbortError' ? 'No response within 10 seconds.' : error?.publicMessage || 'Unable to refresh. Please check your connection and try again.';
       liveState.errorKind = ['quota', 'incomplete'].includes(error?.kind) ? error.kind : 'request';
       liveState.retryAt = error?.kind === 'quota' ? error.retryAt : null;
-      liveState.failureCount += 1;
-      const retryDelay = liveState.errorKind === 'incomplete' ? REFRESH_INTERVAL_MS : liveState.errorKind === 'quota' ? Math.min(QUOTA_RETRY_MS, Math.max(ERROR_RETRY_BASE_MS, liveState.retryAt - Date.now())) : Math.min(QUOTA_RETRY_MS, ERROR_RETRY_BASE_MS * liveState.failureCount);
-      liveState.nextAttemptAt = Date.now() + retryDelay;
+      liveState.failureCount = liveState.errorKind === 'request' ? liveState.failureCount + 1 : 0;
+      liveState.nextAttemptAt = Date.now() + retryDelay();
+      // Re-evaluate each source using its own report time, never the poll time.
       if (liveState.snapshot) normalizeSnapshot(liveState.snapshot);
       else {nodes = []; jobs = []; partitionMeta = {};}
     }
@@ -567,7 +760,10 @@ async function loadSnapshot({force = false, resume = false} = {}) {
     if (activeRequest === request) activeRequest = null;
     liveState.loading = false;
     if (liveState.mode === 'live') {
-      if (!document.hidden) render();
+      if (!document.hidden) {
+        scheduleReportUpdate();
+        render();
+      }
       if (request.paused && !document.hidden) loadSnapshot({resume: true});
       else scheduleSnapshotRefresh();
     }
@@ -577,14 +773,16 @@ $('#prev-page').onclick = () => {liveState.page = Math.max(1, liveState.page - 1
 $('#next-page').onclick = () => {liveState.page++; renderJobs();};
 nodes = []; jobs = []; partitionMeta = {};
 render(); loadSnapshot();
+window.addEventListener('pageshow', checkReportAges);
+window.addEventListener('focus', checkReportAges);
 document.addEventListener('visibilitychange', () => {
+  clearTimeout(reportTimer);
   clearTimeout(refreshTimer);
   clearTimeout(refreshControlTimer);
   if (document.hidden) {
     if (activeRequest) {activeRequest.paused = true; activeRequest.controller.abort();}
     return;
   }
-  if (liveState.snapshot) normalizeSnapshot(liveState.snapshot);
-  render();
+  updateReportAges();
   loadSnapshot({resume: true});
 });

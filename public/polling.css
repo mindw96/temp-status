@@ -1,0 +1,62 @@
+/* Before the scripts initialize, keep the job table below the first card row.
+   A real empty result renders its own waiting message and releases this space. */
+#node-grid:empty { min-height: 1180px }
+@media (min-width: 1024px) and (max-width: 1279px) {
+  :root[data-design-version="classic"] #node-grid:empty { min-height: 1360px }
+}
+@media (max-width: 1023px) {
+  #node-grid:empty { min-height: 100vh }
+}
+@media (min-width: 901px) {
+  .heading-controls .snapshot { min-width: 12.5em }
+  .refresh-label { min-width: 6em }
+}
+#nodes:has(.loading-node, #node-grid:empty) ~ #jobs .table-scroll { min-height: 500px }
+
+/* Use the card grid's own breakpoints. Narrow cards wrap the model badge. */
+.loading-node { pointer-events: none; container-type: inline-size }
+.loading-node .node-summary,
+.loading-node .loading-gpu {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-content: space-evenly;
+  gap: 0;
+}
+.loading-node .node-summary { height: 202px }
+.loading-node .loading-gpu { height: 110px }
+.loading-line {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--divider);
+}
+.loading-line:first-child { width: 56%; height: 12px }
+.loading-line:nth-child(2) { width: 78% }
+.loading-line:last-child { width: 66% }
+@media (max-width: 1023px) {
+  .loading-node .loading-gpu { height: 118px }
+}
+@container (max-width: 320px) {
+  .loading-node .node-summary { height: 230px }
+}
+:root[data-design-version="classic"] {
+  .loading-node .node-summary { height: 276px }
+  .loading-node .loading-gpu { height: 106px }
+  @container (max-width: 270px) {
+    .loading-node .node-summary { height: 265px }
+    .loading-node .loading-gpu { height: 127px }
+  }
+}
+
+.report-note {
+  color: var(--pending-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  flex-basis: 100%;
+  grid-area: 3/1/4/-1;
+}
+.node-heading:has(.report-note) { flex-wrap: wrap; row-gap: 3px }
+:root[data-design-version="classic"] .node-summary:has(.report-note) .node-no-gpu { margin-top: 28px }
+#node-grid.is-last-known :is(.resource-metrics, .node-storage, .gpu-job-row),
+#job-rows.is-last-known {
+  filter: grayscale(1);
+}

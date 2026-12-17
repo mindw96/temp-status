@@ -255,9 +255,82 @@ assert [job.get('priority') for job in identity_result['squeue']] == [0, None, 1
 for invalid in (None, True, -1, 1.5, '123', 4294967294, optional(7, present=False), optional(7, infinite=True)):
     assert 'priority' not in bridge.slurm_job_request({'job_state': ['PENDING'], 'priority': invalid})
 
+# sprio returns scalar IDs for array tasks. Use only the raw record selected
+# by the displayed ID, even when an array parent has exactly the same score.
+points = dict(age=4, association=0, fairshare=0, job_size=0, partition=0,
+              qos=0, site=5484, nice=0, tres=0)
+sprio_row = '97216|gpu_s1|5488|4|0|0|0|0|0|5484|0|'
+pending_job = dict(job_id='97216', partition='gpu_s1', job_state='PD')
+pending_raw = dict(job_id=97216, partition='gpu_s1', job_state=['PENDING'], priority=optional(5488))
+pending_rows = [dict(pending_job), dict(pending_job, job_id='500_1', job_id_aliases=['500']),
+                dict(pending_job, job_id='500_2', job_id_aliases=['500']),
+                dict(pending_job, job_id='500_[3-8]'), dict(pending_job, job_id='500_9'),
+                dict(pending_job, job_id='97300', partition='gpu_s2'),
+                dict(pending_job, job_id='97301', job_state='R')]
+raw_rows = [pending_raw, dict(pending_raw, job_id=601, array_job_id=500, array_task_id=1),
+            dict(pending_raw, job_id=602, array_job_id=500, array_task_id=2),
+            dict(pending_raw, job_id=500, array_job_id=500, array_task_string='3-8'),
+            dict(pending_raw, job_id=97300), dict(pending_raw, job_id=97301)]
+output = '\n'.join([sprio_row,
+                    '601|gpu_s1|5488|0005|0|0|0|0|0|5484|0|',  # rounded display vs truncated total
+                    '500|gpu_s1|5488|1|2|3|4|5|6|5461|2|cpu=-4,gres/gpu=12',
+                    '97300|gpu_s2|5488|4|0|0|0|0|0|5484|0|',
+                    '97301|gpu_s1|5488|4|0|0|0|0|0|5484|0|'])
+with patch.object(bridge.subprocess, 'run', return_value=SimpleNamespace(stdout=output)) as run:
+    result, calls = enrich_requests({'squeue': pending_rows}, {'jobs': raw_rows})
+    run.assert_called_once_with(
+        ['sprio', '--local', '--noheader', '--format=%i|%r|%Y|%A|%B|%F|%J|%P|%Q|%S|%N|%T'],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=True, timeout=3)
+    assert calls == ['build', 'query']
+    assert [row.get('priority_factors') for row in result['squeue']] == [
+        points, dict(points, age=5), None,
+        dict(age=1, association=2, fairshare=3, job_size=4, partition=5, qos=6,
+             site=5461, nice=-2, tres=8), None, None, None]
+    assert 'gres/gpu' not in json.dumps(result)
+assert bridge._sprio_points('1|gpu|5|7|0|0|0|0|0|-2|-3|cpu=-3'.split('|')) == (
+    5, dict(points, age=7, site=-2, nice=3, tres=-3))
+
+# Never let a stale, ambiguous, malformed or incomplete breakdown silently
+# turn into zeroes or replace the authoritative score from squeue.
+for invalid in ('', 'unsupported', sprio_row + '\n' + sprio_row, sprio_row + '\n97216|gpu_s1|bad',
+                sprio_row.replace('97216', '097216'), sprio_row.replace('gpu_s1', 'gpu_s2'),
+                sprio_row.replace('5488', '5489'), sprio_row.replace('5484', '0'),
+                sprio_row.replace('|4|', '||'), sprio_row.replace('|4|', '|4.0|'),
+                sprio_row.replace('|4|', '|-1|'), sprio_row.replace('|4|', '|4294967294|'),
+                sprio_row + 'cpu=1,cpu=2', sprio_row + 'cpu=NaN', sprio_row + 'cpu=0|private',
+                sprio_row + '\n' + 'x' * (2 * 1024 * 1024)):
+    with patch.object(bridge.subprocess, 'run', return_value=SimpleNamespace(stdout=invalid)):
+        result, _ = enrich_requests({'squeue': [dict(pending_job, priority_factors=points)]},
+                                    {'jobs': [pending_raw]})
+        assert result['squeue'][0] == dict(pending_job, priority=5488)
+assert bridge._sprio_points('1|gpu|1|0|0|0|0|0|0|0|0|'.split('|')) is None
+with patch.object(bridge.subprocess, 'run', side_effect=AssertionError('No eligible jobs')):
+    for raw in ([], [pending_raw, pending_raw], [dict(pending_raw, priority=0)],
+                [dict(pending_raw, job_state=['RUNNING'])]):
+        result, _ = enrich_requests({'squeue': [dict(pending_job, priority_factors=points)]},
+                                    {'jobs': raw})
+        assert 'priority_factors' not in result['squeue'][0]
+
+# Short polling reuses only matching scores. An error clears the old breakdown.
+cached_raw = dict(pending_raw)
+agent = SimpleNamespace(build_payload=lambda: {'squeue': [dict(pending_job)]},
+                        run_slurm_json=lambda *args, **kwargs: {'jobs': [cached_raw]})
+bridge.install_slurm_job_requests(agent, 'slurm')
+with patch.object(bridge.time, 'monotonic', side_effect=[0, 5, 10, 15, 20, 30, 45, 60]), \
+        patch.object(bridge.subprocess, 'run', side_effect=[
+            SimpleNamespace(stdout=sprio_row), subprocess.TimeoutExpired('sprio', 3),
+            FileNotFoundError(), subprocess.CalledProcessError(1, 'sprio'),
+            SimpleNamespace(stdout=sprio_row)]) as run:
+    for score, expected in [(5488, points), (5488, points), (5489, None),
+                            (5488, None), (5488, None), (5488, None), (5488, None), (5488, points)]:
+        cached_raw['priority'] = optional(score)
+        row = agent.build_payload()['squeue'][0]
+        assert row['priority'] == score and row.get('priority_factors') == expected
+    assert run.call_count == 5
+
 for report in (None, {'errors': ['query failed'], 'jobs': []}, {'jobs': []},
                {'jobs': [{'job_id': 123, 'qos': {'name': 'lg_s4_rag'}}]}):
-    payload = {'squeue': [{'job_id': '123', 'qos': 'lg_s4_shared', 'priority': 10}]}
+    payload = {'squeue': [{'job_id': '123', 'qos': 'lg_s4_shared', 'priority': 10, 'priority_factors': points}]}
     assert enrich_requests(payload, report)[0] == {'squeue': [{'job_id': '123'}]}
 assert enrich_requests({'squeue': [{'job_id': '123', 'qos': 'lg_s4_rag'}]},
                        error=RuntimeError('Slurm unavailable'))[0] == {'squeue': [{'job_id': '123'}]}

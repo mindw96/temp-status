@@ -259,6 +259,39 @@ assert.doesNotMatch(evaluate('jobDetailMarkup("109")'), /Pending reason/);
 
 // Pending jobs are associated only with explicitly requested nodes. A reason,
 // apparent target, batch host, or shared partition is not a server assignment.
+// Prefer the scheduler code if a generic node message masks the pool limit.
+report([job(109,'alice','(Nodes required for job are DOWN, DRAINED or reserved for jobs in higher priority partitions)','PD',
+  {reason:'QOSGrpGRES',qos:'lg_s1_merging'}),job(110,'bob','devbox','R',{qos:'lg_s1_merging',alloc_gpus:'6'})]);
+freshRules();
+evaluate('render()');
+assert.match(element('#job-rows').innerHTML, /Pool resource limit · Merging 6\/6/);
+assert.match(evaluate('jobDetailMarkup("109")'), /data-pool-node="devbox"/);
+assert.match(evaluate('gpuRulesMarkup("devbox")'), /rule-target/);
+assert.doesNotMatch(evaluate('gpuRulesMarkup()'), /quota-open/);
+evaluate('myUser="leesh"');
+assert.match(evaluate('gpuRulesMarkup()'), /class="rule-my-group"><th scope="row">Merging/);
+evaluate('myUser=""');
+
+const factors = {age:45, site:2746, association:0, fairshare:0, job_size:0, partition:0, qos:0, tres:0, nice:0};
+report([job(42,'alice','(Priority)','PD',{priority:2791,priority_factors:factors})]);
+assert.match(element('#job-rows').innerHTML, /job-priority-button" data-job="42"/);
+evaluate('showPriority("42")');
+assert.match(element('#dialog-content').innerHTML,/2,791.*Site policy.*\+2,746.*Waiting time.*\+45/s);
+assert.doesNotMatch(element('#dialog-content').innerHTML,/Nice adjustment|rounded/);
+report([job(42,'alice','(Priority)','PD',{priority:2788,priority_factors:{...factors,nice:-2}})]);
+assert.match(evaluate('priorityMarkup("42")'), /Nice adjustment.*-2.*rounded/s);
+report([job(42,'alice','(Priority)','PD',{priority:9})]);
+assert.match(evaluate('priorityMarkup("42")'), /total score only/);
+evaluate('liveState.error="Failed"');
+assert.doesNotMatch(evaluate('priorityMarkup("42")'), /priority-score|Site policy/);
+evaluate('liveState.error=null');
+report([job(42,'alice','devbox','R',{time_limit:'1-01:00:00',time:'29:00'})]);
+assert.match(evaluate('priorityMarkup("42")'), /no longer pending/);
+assert.match(evaluate('jobDetailMarkup("42")'), /1d 31m.*Time limit reached at \(est\.\).*KST/s);
+for (const time of ['invalid','0:99:00','-1:11:00','07:23:77']) {
+  report([job(42,'alice','devbox','R',{time_limit:'10:00:00',time})]);
+  assert.doesNotMatch(evaluate('jobDetailMarkup("42")'), /Time remaining|Time limit reached/);
+}
 const pendingQueue = [
   job(101, 'alice', '(Resources)', 'PENDING', {req_node_list: 'devbox,server2', batch_host: 'ubuntu', priority: 12345}),
   job(102, 'alice', '(Priority)', 'PD', {req_node_list: 'server[2,4]', priority: 0}),
@@ -269,7 +302,7 @@ const pendingQueue = [
   job(107, 'bob', 'server4', 'RUNNING', {req_node_list: 'server2', priority: 56789})
 ];
 report(pendingQueue);
-const priorityCells = () => [...element('#job-rows').innerHTML.matchAll(/<td class="mono job-priority">([^<]+)<\/td>/g)].map(([, score]) => score);
+const priorityCells = () => [...element('#job-rows').innerHTML.matchAll(/<td class="mono job-priority">(?:<button [^>]*>)?([^<]+)(?:<\/button>)?<\/td>/g)].map(([, score]) => score);
 assert.deepEqual(priorityCells(), ['12,345', '0', '—', '—', '—', '—', '—']);
 assert.doesNotMatch(element('#job-rows').innerHTML, />Priority \d/);
 for (const [id, score] of [[101, '12,345'], [102, '0']]) {
@@ -520,9 +553,9 @@ assert.match(element('#dialog-content').innerHTML, /<dt>Requested CPUs<\/dt><dd>
 // Runtime limits come only from the dedicated field, for pending and running
 // jobs alike. Elapsed time remains separate, and unavailable is never zero.
 for (const [value, expected] of [
-  ['00:30:00', '30 minutes'], ['01:30:00', '1 hour 30 minutes'],
-  ['2-00:00:00', '2 days'], ['1-12:01:05', '1 day 12 hours 1 minute 5 seconds'],
-  ['30-00:00:00', '30 days'], ['00:00:00', '0 seconds'], ['UNLIMITED', 'Unlimited'],
+  ['00:30:00', '30m'], ['01:30:00', '1h 30m'],
+  ['2-00:00:00', '2d'], ['1-12:01:05', '1d 12h 1m 5s'],
+  ['30-00:00:00', '30d'], ['00:00:00', '0s'], ['UNLIMITED', 'Unlimited'],
   ...[undefined, null, '', 'NOT_SET', '90', 90, {}, '<script>', '1-24:00:00',
     '01:60:00', '-01:30:00', '00:00:60'].map(value => [value, 'Not reported'])
 ]) {
@@ -532,7 +565,7 @@ for (const [value, expected] of [
     evaluate('showJob("48")');
     const dialog = element('#dialog-content').innerHTML;
     assert.ok(dialog.includes(`<dt>Requested time limit</dt><dd>${expected}</dd>`), JSON.stringify({value, state}));
-    assert.ok(dialog.includes(`<dt>Elapsed</dt><dd>${state === 'PENDING' ? 'Not started' : '12:34:56'}</dd>`));
+    assert.ok(dialog.includes(`<dt>Elapsed</dt><dd>${state === 'PENDING' ? 'Not started' : '12h 34m 56s'}</dd>`));
     assert.doesNotMatch(dialog, /<script>/);
   }
 }
@@ -782,7 +815,12 @@ for (const [reason, code] of [
 ]) {
   renderFullNode(code);
   assert.equal(renderedBadge(), 'A6000 × 4', reason);
-  if (['missing Slurm report', 'stale node report', 'stale Slurm report', 'failed refresh'].includes(reason)) {
+  if (reason === 'failed refresh') {
+    assert.match(element('#node-grid').innerHTML, /Last reported · Live status unavailable/);
+    assert.match(element('#node-grid').innerHTML, /data-source="last-allocation"/);
+    assert.doesNotMatch(element('#node-grid').innerHTML, /data-source="allocation"| my-gpu| unallocated/);
+  }
+  if (['missing Slurm report', 'stale node report', 'stale Slurm report'].includes(reason)) {
     assert.deepEqual(plain(evaluate('nodes[0].gpus.map(g => g.allocated)')), [false, false, false, false], reason);
     assert.doesNotMatch(element('#node-grid').innerHTML, /data-source="allocation"/, reason);
     assert.match(element('#node-grid').innerHTML, reason === 'stale node report' ? /Server Off · GPUs unavailable/ : /GPU data stale|Slurm data stale/, reason);

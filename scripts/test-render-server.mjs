@@ -112,6 +112,17 @@ try {
   ];
   assert.equal((await post('slurm', {sinfo: [], squeue: mappingCases.map(([gpu_allocations], index) => ({job_id: String(index), gpu_allocations}))})).status, 200);
   assert.deepEqual((await getSnapshot()).slurm.data.squeue.map(job => job.gpu_allocations), mappingCases.map(([, expected]) => expected));
+  const points = {age: 4, association: 0, fairshare: 0, job_size: 0, partition: 0, qos: 0, site: 5484, nice: 0, tres: 0};
+  const pending = {job_id: '123_1', job_state: 'PD', priority: 5488};
+  for (const [priority_factors, expected] of [
+    [{...points, account: 'private'}, points], [undefined, undefined],
+    [points, points], [{...points, age: '4'}, undefined],
+  ]) {
+    assert.equal((await post('slurm', {sinfo: [], squeue: [{...pending, priority_factors}]})).status, 200);
+    const [latest] = (await getSnapshot()).slurm.data.squeue;
+    assert.equal(latest.priority, pending.priority);
+    assert.deepEqual(latest.priority_factors, expected);
+  }
   assert.equal((await post('node', node)).status, 200);
   assert.equal((await post('slurm', slurm)).status, 200);
   const compressed = await raw(base, '/api/snapshot', {headers: {'Accept-Encoding': 'gzip'}});

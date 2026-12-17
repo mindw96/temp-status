@@ -34,6 +34,29 @@ function gpuAllocations(value, allocated) {
   // entire mapping unknown so a partial map cannot falsely mark a GPU as free.
   return /^\d+$/.test(allocated) && total !== Number(allocated) ? null : allocations;
 }
+// sprio reports weighted points. The collector has already subtracted nice
+// and combined the individual TRES. Only these numeric contributions are public.
+const priorityKeys = ['age', 'association', 'fairshare', 'job_size', 'partition', 'qos', 'site', 'nice', 'tres'];
+function priorityFactors(value, priority) {
+  if (!priority || !value || typeof value !== 'object' || Array.isArray(value)) return;
+  const points = {};
+  for (const key of priorityKeys) {
+    const n = value[key];
+    if (!Number.isInteger(n) || Math.abs(n) >= 4294967294) return;
+    if (key === 'site' || key === 'nice') {
+      if (Math.abs(n) > 2147483645) return;
+    } else if (key !== 'tres' && n < 0) return;
+    points[key] = n;
+  }
+  const values = Object.values(points);
+  if (!values.some(Boolean)) return;
+  // sprio rounds six weighted factors and up to 64 individual TRES entries
+  // before we combine them. Its total is truncated and has a minimum of 1.
+  const total = values.reduce((sum, n) => sum + n, 0);
+  const tolerance = points.tres === 0 ? 3 : 35;
+  if (total > priority + tolerance || (priority > 1 && total < priority - tolerance)) return;
+  return points;
+}
 function gpuRules(value) {
   const unavailable = {status: 'unavailable', collected_at: null, pools: []};
   if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -121,6 +144,8 @@ if(!Array.isArray(payload.sinfo)||!Array.isArray(payload.squeue)||payload.sinfo.
   if ((out.job_state === 'PD' || out.job_state === 'PENDING')
     && Number.isInteger(j.priority) && j.priority >= 0 && j.priority < 4294967294) {
     out.priority = j.priority;
+    const factors = priorityFactors(j.priority_factors, out.priority);
+    if (factors) out.priority_factors = factors;
   }
   return out;
 });return{sinfo,squeue,...(payload.fun_jobs !== undefined ? {fun_jobs:normalizeFunJobs(payload.fun_jobs)} : {}),...(payload.sbatch_rankings !== undefined ? {sbatch_rankings:normalizeSbatchRankings(payload.sbatch_rankings)} : {}),...(payload.gpu_rules !== undefined ? {gpu_rules:gpuRules(payload.gpu_rules)} : {})};}

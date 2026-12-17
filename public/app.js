@@ -246,23 +246,28 @@ function pendingReason(job) {
   let code = detail.split(',', 1)[0].trim();
   if (detail.startsWith('Nodes required for job are DOWN, DRAINED or reserved')) code = 'ReqNodeNotAvail';
   const reported = job.raw?.reason;
-  if (!Object.hasOwn(reasons, code) && reported && reported !== 'None' && Object.hasOwn(reasons, reported)) code = reported;
+  if (reported && reported !== 'None' && Object.hasOwn(reasons, reported)) code = reported;
   const [label, explanation] = Object.hasOwn(reasons, code) ? reasons[code]
     : [raw, 'Slurm did not provide a recognized scheduling reason for this job.'];
-  const source = code.startsWith('QOS') && job.raw?.qos ? `${raw} · QoS ${job.raw.qos}` : raw;
+  const detailSource = code === reported && !raw.includes(code) ? `${code} · ${raw}` : raw;
+  const source = code.startsWith('QOS') && job.raw?.qos ? `${detailSource} · QoS ${job.raw.qos}` : detailSource;
   return {label, explanation, source, code};
 }
 function pendingReasonDetail(job) {
   if (!jobIsPending(job)) return '';
   const {source, explanation, code} = pendingReason(job);
-  const quota = code === 'QOSGrpGRES' && job.raw?.qos ? pendingPoolUsage(job.raw.qos) : '';
-  return `<div class="pending-reason-detail"><dt>Pending reason · ${esc(source)}</dt><dd>${esc(explanation)}${quota ? `<strong class="pending-pool-usage">${esc(quota)}</strong>` : ''}</dd></div>`;
+  const pool = code === 'QOSGrpGRES' ? pendingPool(job.raw?.qos) : null;
+  const quota = pool ? `<strong class="pending-pool-usage">${esc(pendingPoolUsage(job.raw.qos, pool))}</strong>
+    <button type="button" class="go-to-rules" data-pool-node="${esc(pool.node)}">View GPU rules · ${esc(displayNodeName(pool.node))}</button>` : '';
+  return `<div class="pending-reason-detail"><dt>Pending reason · ${esc(source)}</dt><dd>${esc(explanation)}${quota}</dd></div>`;
 }
 function jobTargetMarkup(job) {
   if (!jobIsPending(job)) return `<span title="${esc(displayNodeList(job.target))}">${esc(displayNodeList(job.target))}</span>`;
   const requested = requestedNodeList(job), label = requested ? `Requested: ${displayNodeList(requested)}` : 'Server not specified';
   const reason = pendingReason(job);
-  return `<span class="job-requested-nodes" title="${esc(label)}">${esc(label)}</span><button type="button" class="job-reason" data-job="${esc(job.id)}" aria-haspopup="dialog" title="${esc(reason.explanation)} · ${esc(reason.source)}">${esc(reason.label)}</button>`;
+  const pool = reason.code === 'QOSGrpGRES' ? pendingPool(job.raw?.qos) : null;
+  const text = pool ? `${reason.label} · ${pool.label} ${pool.used}/${pool.limit}` : reason.label;
+  return `<span class="job-requested-nodes" title="${esc(label)}">${esc(label)}</span><button type="button" class="job-reason" data-job="${esc(job.id)}" aria-haspopup="dialog" title="${esc(reason.explanation)} · ${esc(reason.source)}">${esc(text)}</button>`;
 }
 function jobFilterUsers() {return [...new Set(jobs.map(job => job.user))].sort((a, b) => a.localeCompare(b));}
 function jobFilterServers() {
@@ -390,7 +395,15 @@ $('#job-server-filter').addEventListener('change',e=>{state.server=e.target.valu
 $('#job-group-filter').addEventListener('change',e=>{state.group=e.target.value;updateJobView();});
 $('#reset-job-filters').addEventListener('click',resetJobFilters);
 document.querySelectorAll('.jobs-tabs [data-state]').forEach(b=>b.addEventListener('click',()=>{state.jobState=b.dataset.state;updateJobView();}));
-document.addEventListener('click',e=>{const node=e.target.closest('[data-node]'),job=e.target.closest('[data-job]');if(node)showNode(node.dataset.node);if(job)showJob(job.dataset.job);});
+document.addEventListener('click', e => {
+  const pool = e.target.closest('[data-pool-node]');
+  if (pool) return showRules(pool.dataset.poolNode);
+  const node = e.target.closest('[data-node]');
+  if (node) return showNode(node.dataset.node);
+  const job = e.target.closest('[data-job]');
+  if (job?.classList.contains('job-priority-button')) return showPriority(job.dataset.job);
+  if (job) showJob(job.dataset.job);
+});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)&&!$('#detail-dialog').open){e.preventDefault();$('#job-search').focus();$('#jobs').scrollIntoView({behavior:'smooth'});}});
 mountIcons();
 if (document.modelContext?.registerTool) {
