@@ -610,6 +610,7 @@ offlineGpus.evaluate(`
 const offlineCards = () => JSON.parse(offlineGpus.evaluate('JSON.stringify(nodes[0].gpus.map(g=>gpuBlockMarkup(nodes[0],g)))'));
 for (const card of offlineCards()) {
   assert.match(card, / occupied/);
+  assert.doesNotMatch(card, /Offline/);
   assert.match(card, /Training/);
   assert.match(card, /data-allocation="\[&quot;1&quot;,&quot;lab-user&quot;\]"/);
 }
@@ -643,6 +644,7 @@ const assertOfflineCards = () => {
   assert.equal(cards.length, 2);
   for (const [index, card] of cards.entries()) {
     assert.match(card, /is-offline/);
+    assert.match(card, /<\/svg>Offline<\/span>/);
     assert.match(card, /aria-disabled="true"/);
     assert.match(card, new RegExp(`GPU ${index}`));
     assert.match(card, /gpu-job-placeholder/);
@@ -679,6 +681,7 @@ assert.ok(offlineCards().every(card => !card.includes('is-offline') && !card.inc
 offlineGpus.evaluate('liveState.snapshot.slurm.receivedAt=Date.now(); normalizeSnapshot(liveState.snapshot); render(); showNode("devbox");');
 for (const card of offlineCards()) {
   assert.match(card, / occupied/);
+  assert.doesNotMatch(card, /Offline/);
   assert.match(card, /Training/);
   assert.match(card, /lab-user/);
   assert.match(card, /aria-valuenow="87"/);
@@ -700,6 +703,8 @@ for (const selector of ['#node-grid', '#dialog-content']) {
   assert.match(visibleText(html), /Data disk ?: \/data 96% used · 591 GiB free/);
   assert.deepEqual([...html.matchAll(/class="storage-meter"[^>]*aria-valuenow="([^"]+)"/g)].map(match => Number(match[1])), [1655 / 1670 * 100, 12887 / 13478 * 100]);
   assert.doesNotMatch(html, /104 GiB free|1307 GiB free|storage-heading/);
+  assert.equal((html.match(/data-risk=/g) || []).length, 1);
+  assert.match(html, /data-risk="Critical".*aria-label="Critical: low disk space"/);
 }
 assert.match(visibleText(storage.element('#dialog-content').innerHTML), /1655 GiB used · 1759 GiB total capacity/);
 const markup = raw => storage.evaluate(`storageMarkup({raw:${JSON.stringify(raw)}, stale:false})`);
@@ -724,16 +729,33 @@ for (const total of [0, -1, '100', null]) {
 assert.match(markup({total_disk_gb:100, free_disk_gb:0.5}), /0\.5 GiB free/);
 assert.match(markup({total_disk_gb:4096, free_disk_gb:2048}), /2048 GiB free/);
 assert.match(markup({total_disk_gb:100, free_disk_gb:1, disk_path:'/<script>bad</script>'}), /&lt;script&gt;/);
+// Base both limits on the usable capacity, not reserved blocks or a rounded percent.
+const risk = (disk, used, free) => {
+  const raw = {[`total_${disk}_gb`]:20000, [`used_${disk}_gb`]:used, [`free_${disk}_gb`]:free};
+  return storage.evaluate(`storageMarkup({raw:${JSON.stringify(raw)}, receivedAt:Date.now(), stale:false})`).match(/data-risk="(\w+)"/)?.[1];
+};
+assert.equal(risk('disk', 180, 20), 'Critical');
+assert.equal(risk('disk', 1900, 100), 'Warning');
+assert.equal(risk('disk', 1899, 100), undefined);
+assert.equal(risk('disk', 11000, 200), undefined);
+assert.equal(risk('subdisk', 11000, 200), 'Warning');
+assert.equal(risk('subdisk', 9500, 500), 'Warning');
+assert.equal(risk('subdisk', 14152, 42), 'Warning');
+assert.equal(risk('subdisk', 14152, 0), 'Critical');
+assert.equal(risk('subdisk', 18000, 501), undefined);
+for (const invalid of [null, -1, 21000, '200']) assert.equal(risk('disk', invalid, 10), undefined);
 storage.evaluate('liveState.error="Request failed"; normalizeSnapshot(liveState.snapshot); renderNodes(); showNode("devbox");');
 for (const selector of ['#node-grid', '#dialog-content']) {
   const html = storage.element(selector).innerHTML;
   assert.match(html, /15 GiB free/);
+  assert.doesNotMatch(html, /data-risk=/);
   assert.equal([...html.matchAll(/class="storage-meter"[^>]*aria-valuenow=/g)].length, 2);
 }
 storage.evaluate('liveState.snapshot.nodes[0].receivedAt=Date.now()-180000; normalizeSnapshot(liveState.snapshot); renderNodes();');
 assert.doesNotMatch(storage.element('#node-grid').innerHTML, /15 GiB free|class="storage-meter"[^>]*aria-valuenow=/);
 storage.evaluate('liveState.error=null; liveState.snapshot.nodes[0].receivedAt=Date.now()-180000; normalizeSnapshot(liveState.snapshot); renderNodes();');
 assert.match(storage.element('#node-grid').innerHTML, /Stale report/);
+assert.doesNotMatch(storage.element('#node-grid').innerHTML, /data-risk=/);
 
 // The compact cards and detail dialog must distinguish real zero usage from
 // unavailable metrics, including impossible VRAM usage above device capacity.

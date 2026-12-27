@@ -71,7 +71,7 @@
   let pending;
   window.addEventListener('beforeinstallprompt', event => {
     // Leave Chrome's normal desktop install flow alone.
-    if (!button.getClientRects().length) return;
+    if (button.hidden || (!button.getClientRects().length && !button.closest('#mobile-actions'))) return;
     event.preventDefault();
     pending = event;
   });

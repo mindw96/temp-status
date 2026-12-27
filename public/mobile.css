@@ -1,9 +1,9 @@
 /* Share the main dashboard's data, sort headers, links and controls at every width. */
-#jobs-shortcut, .node-fold { display: none }
+#jobs-shortcut, .node-fold, #mobile-more[hidden] { display: none }
 
 @media (max-width: 740px) {
   #main { padding: 12px clamp(10px, 3.5vw, 18px) 0 }
-  #overview .page-heading { gap: 0; margin-bottom: 16px }
+  #overview .page-heading { gap: 0; margin-bottom: 10px }
   .page-title-group { display: flex; justify-content: space-between; align-items: center; gap: 10px }
   #page-title { font-size: clamp(21px, 5.7vw, 27px); text-align: left; text-wrap: balance }
   #jobs-shortcut {
@@ -15,14 +15,30 @@
   :root[data-design-version="classic"] #jobs-shortcut { color: white }
   #jobs-shortcut svg { width: 15px; height: 15px }
   #overview .heading-controls {
-    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-row: auto; gap: 6px;
+    position: relative; display: flex; flex-wrap: nowrap; grid-row: auto; gap: 6px; margin: 6px 0 0;
   }
   #overview .header-action { min-width: 44px; min-height: 44px; gap: 5px; padding: 4px; font-size: 12px }
-  #overview .snapshot { font-size: 12px; min-width: 0; white-space: normal; margin: 0 }
-  #overview .heading-controls > .snapshot { grid-column: 1/-1; min-height: 44px }
-  #overview .install-line { grid-column: 1/-1 }
-  #overview .install-line .snapshot { flex-basis: auto }
-  #install-app { min-height: 44px; flex-shrink: 0 }
+  #overview .install-line { display: contents }
+  #overview .snapshot { flex: auto; min-width: 0; font-size: 12px; white-space: normal; margin: 0 }
+  #overview .snapshot svg { display: none }
+  #overview a.header-action { width: 74px }
+  #overview .refresh-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  #mobile-actions {
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 10;
+    min-width: 178px; max-height: calc(100dvh - 132px); overflow: auto; overscroll-behavior: contain;
+    padding: 7px; border: 1px solid var(--action-edge, var(--divider)); border-radius: 18px;
+    background: var(--overlay-bg, var(--dialog-bg)); backdrop-filter: blur(24px);
+    box-shadow: var(--overlay-shadow, 0 8px 34px var(--glass-shadow-deep));
+  }
+  #mobile-actions button:not([hidden]) {
+    display: flex; width: 100%; justify-content: flex-start; gap: 12px; padding-inline: 14px;
+    border: 0; border-radius: 11px; background: transparent; box-shadow: none; color: var(--action-ink, var(--text-primary));
+    font-size: 14px; transform: none; backdrop-filter: none;
+  }
+  #mobile-actions button:is(:hover,:focus-visible) { background: var(--accent-wash, var(--soft-blue)) }
+  #mobile-actions #install-app span { display: inline }
+  #mobile-actions :is(svg, .t-icon-swap) { width: 16px; height: 16px }
+  #mobile-actions .theme-toggle .t-icon-swap { display: inline-grid }
 
   /* A separate disclosure keeps the whole summary available for server details. */
   .live-node { position: relative }
@@ -119,19 +135,15 @@
   #job-rows .pending-reason::before { content: "Node / Reason" }
   #job-rows td:nth-child(n+3)::before { display: block; font-size: 12px; color: var(--text-tertiary); margin-bottom: 2px }
   #job-rows .job-priority-button { max-width: 100%; text-align: left; margin: -10px 0; padding: 0; overflow-wrap: anywhere }
-  #job-rows .job-target-cell > span, #job-rows .job-reason { display: block; white-space: normal; overflow-wrap: anywhere }
+  #job-rows .job-state { display: none }
+  #job-rows .job-nodes, #job-rows .job-reason { display: block; white-space: normal; overflow-wrap: anywhere }
   #job-rows .job-reason { width: 100%; margin-block: -6px }
   #job-rows td:nth-child(7) { grid-area: details; justify-self: end }
   #jobs .table-footer { font-size: 13px; padding: 10px 12px; gap: 6px }
   #jobs .pagination { gap: 6px; margin-left: auto }
 }
 
-@media (min-width: 601px) and (max-width: 710px) {
-  #overview :is(.refresh-icon, .t-icon-swap) { display: none }
-}
-
 @media (max-width: 600px) {
-  #overview .heading-controls { grid-template-columns: repeat(3, minmax(0, 1fr)) }
   #jobs .jobs-tools { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 
@@ -143,6 +155,6 @@
   #jobs-shortcut { padding-inline: 9px }
 }
 @media (max-width: 360px) {
-  #overview .refresh-icon { display: none }
+  #overview .snapshot { font-size: 11px }
   #jobs .jobs-tabs button { flex-direction: column; gap: 2px }
 }

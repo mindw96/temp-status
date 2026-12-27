@@ -1,5 +1,8 @@
 'use strict';
-const icons={grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',server:'<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h7M11 17.5h7"/>',queue:'<path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/>',layers:'<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',arrow:'<path d="M5 12h14m-5-5 5 5-5 5"/>',eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',flask:'<path d="M9 3h6m-5 0v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 14h8"/>',chip:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',activity:'<path d="M2 12h4l3-8 5 16 3-8h5"/>',play:'<path d="m9 5 11 7-11 7V5Z"/>',thermometer:'<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0Z"/><path d="M12 10v8"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>'};
+const icons={
+  offline:'<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+  warning:'<path d="M10.4 4.2a1.85 1.85 0 0 1 3.2 0L22 18.5A1.7 1.7 0 0 1 20.5 21h-17A1.7 1.7 0 0 1 2 18.5Z"/><path d="M12 9v5m0 3h.01"/>',
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',server:'<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h7M11 17.5h7"/>',queue:'<path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/>',layers:'<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',arrow:'<path d="M5 12h14m-5-5 5 5-5 5"/>',eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',flask:'<path d="M9 3h6m-5 0v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 14h8"/>',chip:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',activity:'<path d="M2 12h4l3-8 5 16 3-8h5"/>',play:'<path d="m9 5 11 7-11 7V5Z"/>',thermometer:'<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0Z"/><path d="M12 10v8"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>'};
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]||icons.grid}</svg>`;
 function mountIcons(root=document){root.querySelectorAll('[data-icon]:not(.t-icon)').forEach(el=>el.innerHTML=icon(el.dataset.icon));}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -199,6 +202,7 @@ function hostlistContains(hostlist, hostname) {
     return matches(0, 0);
   });
 }
+const stateLabels = {RUNNING: 'Running', PENDING: 'Pending', COMPLETING: 'Completing', SUSPENDED: 'Suspended', CONFIGURING: 'Configuring', COMPLETED: 'Completed', FAILED: 'Failed', CANCELLED: 'Cancelled', TIMEOUT: 'Timed out'};
 function jobIsPending(job) {
   return ['PD', 'PENDING'].includes(job.state) || ['PD', 'PENDING'].includes(job.raw?.job_state);
 }
@@ -248,13 +252,19 @@ function pendingReasonDetail(job) {
     <button type="button" class="go-to-rules" data-pool-node="${esc(pool.node)}">View GPU rules · ${esc(displayNodeName(pool.node))}</button>` : '';
   return `<div class="pending-reason-detail"><dt>Pending reason · <span translate="no">${esc(source)}</span></dt><dd>${esc(explanation)}${quota}</dd></div>`;
 }
-function jobTargetMarkup(job) {
-  if (!jobIsPending(job)) return `<span translate="no" title="${esc(displayNodeList(job.target))}">${esc(displayNodeList(job.target))}</span>`;
-  const requested = requestedNodeList(job), label = requested ? `Requested: ${displayNodeList(requested)}` : 'Server not specified';
+function jobTargetMarkup(job, limitHint = '') {
+  const all = state.jobState === 'all';
+  const status = all ? `<span class="job-state">${esc(stateLabels[job.state] || job.state)} ·</span>` : '';
+  if (!jobIsPending(job)) {
+    const nodes = esc(displayNodeList(job.target));
+    return `<span class="job-destination">${status}<span class="job-nodes" translate="no" title="${nodes}">${nodes}</span>${limitHint}</span>`;
+  }
+  const requested = displayNodeList(requestedNodeList(job));
+  const label = requested ? (all ? `${requested} requested` : `Requested: ${requested}`) : 'Server not specified';
   const reason = pendingReason(job);
   const pool = reason.code === 'QOSGrpGRES' ? pendingPool(job.raw?.qos) : null;
   const text = pool ? `${reason.label} · ${pool.label} ${pool.used}/${pool.limit}` : reason.label;
-  return `<span class="job-requested-nodes"${requested ? ' translate="no"' : ''} title="${esc(label)}">${esc(label)}</span><button type="button" class="job-reason" data-job="${esc(job.id)}" aria-haspopup="dialog"${pool || reason.label === job.target ? ' translate="no"' : ''} title="${esc(reason.explanation)} · ${esc(reason.source)}">${esc(text)}</button>`;
+  return `<span class="job-destination">${status}<span class="job-nodes"${requested ? ' translate="no"' : ''} title="${esc(label)}">${esc(label)}</span></span><button type="button" class="job-reason" data-job="${esc(job.id)}" aria-haspopup="dialog"${pool || reason.label === job.target ? ' translate="no"' : ''} title="${esc(reason.explanation)} · ${esc(reason.source)}">${esc(text)}</button>`;
 }
 function jobFilterUsers() {return [...new Set(jobs.map(job => job.user))].sort((a, b) => a.localeCompare(b));}
 function jobFilterServers() {

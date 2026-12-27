@@ -5,11 +5,12 @@ import {runInNewContext} from 'node:vm';
 const source = await readFile(new URL('../public/install.js', import.meta.url), 'utf8');
 const settled = () => new Promise(setImmediate);
 
-function page({saved = new Map(), userAgent = '', clipboard, mobile = true} = {}) {
+function page({saved = new Map(), userAgent = '', clipboard, mobile = true, inMenu = false} = {}) {
   const window = new EventTarget();
   const nodes = {};
   const getElementById = id => nodes[id] ??= Object.assign(new EventTarget(), {
-    classList:new Set(), getClientRects:() => mobile ? [1] : [],
+    classList:new Set(), getClientRects:() => mobile && !inMenu ? [1] : [],
+    closest:selector => selector === '#mobile-actions' && inMenu,
     select() { this.selected = true; }
   });
   const host = {
@@ -83,6 +84,10 @@ for (const modern of [true, false]) {
 const privatePage = page({saved:null});
 privatePage.dialog.dispatchEvent(new Event('close'));
 assert.ok(privatePage.button.classList.has('install-compact'));
+const menu = page({inMenu:true});
+const installPrompt = new Event('beforeinstallprompt', {cancelable:true});
+menu.window.dispatchEvent(installPrompt);
+assert.ok(installPrompt.defaultPrevented, 'A closed More menu still captures the native install prompt');
 const desktop = page({mobile:false});
 const event = new Event('beforeinstallprompt', {cancelable:true});
 desktop.window.dispatchEvent(event);

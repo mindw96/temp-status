@@ -14,13 +14,21 @@ const grid = {
     return servers.map(card => card.summary);
   }
 };
-const document = {
-  getElementById: id => ({'node-grid': grid, 'jobs-shortcut': shortcut})[id],
-  createElement: () => Object.assign(new EventTarget(), {
-    dataset: {}, focus, setAttribute(key, value) { this[key] = value; },
-    remove() { delete this.parentElement.button; }
-  })
-};
+const button = () => Object.assign(new EventTarget(), {
+  dataset: {}, focus, setAttribute(key, value) { this[key] = value; },
+  remove() { delete this.parentElement.button; },
+  contains(target) { return this === target || target?.parentElement === this; },
+  append(...buttons) { for (const child of buttons) child.parentElement = this; }
+});
+const more = button(), actions = button(), refresh = button(), installLine = button();
+const header = {'mobile-more': more, 'mobile-actions': actions, 'retry-live': refresh};
+for (const id of ['show-groups','show-rules','theme-toggle','design-toggle','install-app']) header[id] = button();
+const desktop = button();
+refresh.before = refresh.after = (...buttons) => desktop.append(...buttons);
+const document = Object.assign(new EventTarget(), {
+  getElementById: id => header[id] || ({'node-grid': grid, 'jobs-shortcut': shortcut})[id],
+  createElement: button, querySelector: selector => selector === '.install-line' && installLine
+});
 function server(id) {
   const regions = [{}, {}, {}];
   const card = {
@@ -46,6 +54,26 @@ servers = ['server2', 'devbox'].map(server);
 runInNewContext(await readFile(new URL('../public/mobile.js', import.meta.url), 'utf8'), {window, document});
 const {syncNodes} = window.dashboardMobile;
 assert.ok(!servers[0].button);
+resize(true);
+assert.equal(more.hidden, false);
+assert.ok(actions.hidden);
+for (const id of ['show-groups','show-rules','theme-toggle','design-toggle','install-app']) assert.ok(actions.contains(header[id]));
+more.dispatchEvent(new Event('click'));
+assert.equal(more['aria-expanded'], 'true');
+assert.equal(actions.hidden, false);
+document.dispatchEvent(Object.assign(new Event('keydown'), {key:'Escape'}));
+assert.equal(more['aria-expanded'], 'false');
+assert.equal(document.activeElement, more);
+more.dispatchEvent(new Event('click'));
+document.dispatchEvent(new Event('click'));
+assert.ok(actions.hidden);
+more.dispatchEvent(new Event('click'));
+header['show-rules'].focus();
+resize(false);
+assert.ok(actions.hidden && more.hidden);
+assert.ok(desktop.contains(header['show-rules']));
+assert.ok(installLine.contains(header['install-app']));
+assert.ok(desktop.contains(document.activeElement));
 resize(true);
 syncNodes();
 for (const {button, regions} of servers) {

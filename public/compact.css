@@ -27,6 +27,9 @@
 /* Fixed columns no longer require horizontal scrolling in portrait. */
 @media (min-width: 741px) {
   .jobs-table { min-width: 0 }
+  #jobs .jobs-table td:last-child { padding-inline: 0 }
+  .table-arrow { margin-inline: auto }
+  .jobs-tools .search { min-width: 180px }
   .jobs-scroll-hint { display: none }
 }
 @media (min-width: 741px) and (max-width: 1140px) {

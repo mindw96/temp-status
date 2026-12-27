@@ -309,6 +309,32 @@ for (const time of ['invalid','0:99:00','-1:11:00','07:23:77']) {
   report([job(42,'alice','devbox','R',{time_limit:'10:00:00',time})]);
   assert.doesNotMatch(evaluate('jobDetailMarkup("42")'), /Time remaining|Time limit reached/);
 }
+// Show the last reported Slurm time budget only when a running job is close to its limit.
+const targetRows = () => element('#job-rows').innerHTML;
+report([job(42, 'alice', 'devbox', 'R', {time_limit:'06:00:00', time:'05:52:00'}),
+  job(43, 'bob', '(Resources)', 'PD', {time_limit:'00:10:00', time:'00:00', req_node_list:'ubuntu'})]);
+assert.match(targetRows(), /class="job-state">Running ·.*>Server1<.*class="job-limit".*8m left/);
+assert.match(targetRows(), /class="job-state">Pending ·.*>Server3 requested<.*Insufficient resources/);
+tabs[2].dispatch('click');
+assert.doesNotMatch(targetRows(), /class="job-state"|class="job-limit"/);
+assert.match(targetRows(), /Requested: Server3/);
+tabs[1].dispatch('click');
+assert.doesNotMatch(targetRows(), /class="job-state"/);
+assert.match(targetRows(), /8m left/);
+tabs[0].dispatch('click');
+evaluate("liveState.error = 'Unavailable'; renderJobs()");
+assert.doesNotMatch(targetRows(), /class="job-limit"/);
+evaluate("liveState.error = null; liveState.snapshot.slurm.receivedAt -= FRESHNESS_MS; renderJobs()");
+assert.doesNotMatch(targetRows(), /class="job-limit"/);
+for (const [time_limit, time, hint] of [
+  ['01:00:00','44:59'], ['01:00:00','45:00','15m left'], ['1-00:00:00','23:59:59','1s left'],
+  ['00:01:00','01:00','Limit reached'], ['00:01:00','01:01','Limit reached'],
+  ['UNLIMITED','12:00'], ['00:00:00','00:00'], ['00:10:00','invalid'], ['00:10:00',undefined]
+]) {
+  report([job(42, 'alice', 'devbox', 'R', {time_limit, time})]);
+  if (hint) assert.ok(targetRows().includes(hint));
+  else assert.doesNotMatch(targetRows(), /class="job-limit"/);
+}
 const pendingQueue = [
   job(101, 'alice', '(Resources)', 'PENDING', {req_node_list: 'devbox,server2', batch_host: 'ubuntu', priority: 12345}),
   job(102, 'alice', '(Priority)', 'PD', {req_node_list: 'server[2,4]', priority: 0}),
@@ -335,7 +361,7 @@ assert.equal(element('#running-jobs').textContent, 0);
 assert.deepEqual(apply({server: 'devbox'}).visibleJobIds, ['101']);
 assert.deepEqual(apply({server: 'server4'}).visibleJobIds, ['102', '107']);
 assert.deepEqual(apply({server: 'ubuntu'}).visibleJobIds, ['106']);
-assert.match(element('#job-rows').innerHTML, /Requested: Server3/);
+assert.match(element('#job-rows').innerHTML, /Server3 requested/);
 assert.deepEqual(apply({server: '@unassigned'}).visibleJobIds, ['101', '102', '103', '104', '105', '106']);
 assert.match(element('#job-rows').innerHTML, /Server not specified/);
 // Search accepts reported hostnames and display aliases, but not batch hosts.
@@ -1042,6 +1068,7 @@ for (const [server, qoses, labels, title] of [
 ]) {
   renderPoolNode('', server, qoses);
   assert.deepEqual(poolLabels(element('#node-grid').innerHTML), labels);
+  assert.deepEqual([...element('#node-grid').innerHTML.matchAll(/data-pool="([^"]*)"/g)].map(m => m[1]), labels);
   assert.ok(poolCard(1).includes(`title="${title}"`));
   assert.match(poolCard(0), /김하영\(kimhy\)/, 'A user name cannot override the reported job QoS');
   for (const [reason, code] of [

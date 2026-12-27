@@ -2,6 +2,55 @@
   'use strict';
   const mobile = window.matchMedia('(max-width: 740px)');
   const grid = document.getElementById('node-grid');
+  const more = document.getElementById('mobile-more');
+  const actions = document.getElementById('mobile-actions');
+  const refresh = document.getElementById('retry-live');
+  const [groups, rules, theme, design, install] = ['show-groups', 'show-rules', 'theme-toggle', 'design-toggle', 'install-app']
+    .map(id => document.getElementById(id));
+
+  function showActions(open) {
+    actions.hidden = !open;
+    more.setAttribute('aria-expanded', String(open));
+  }
+
+  // Move the original controls so their listeners and saved state survive rotation.
+  function syncHeader() {
+    const focus = document.activeElement;
+    showActions(false);
+    more.hidden = !mobile.matches;
+    if (mobile.matches) {
+      actions.append(groups, rules, theme, design);
+      if (install) actions.append(install);
+      if (actions.contains(focus)) more.focus();
+    } else {
+      refresh.before(groups, rules);
+      refresh.after(theme, design);
+      if (install) document.querySelector('.install-line').append(install);
+      if (focus === more || [groups, rules, theme, design, install].includes(focus)) groups.focus();
+    }
+  }
+
+  more.addEventListener('click', () => showActions(actions.hidden));
+  actions.addEventListener('click', event => {
+    if (!event.target.closest('button')) return;
+    showActions(false);
+    more.focus({preventScroll:true}); // Dialog close should restore focus to a visible button.
+  }, true);
+  function dismissOutside(event) {
+    if (!actions.hidden && !more.contains(event.target) && !actions.contains(event.target)) showActions(false);
+  }
+  document.addEventListener('click', dismissOutside);
+  document.addEventListener('focusin', dismissOutside);
+  document.addEventListener('keydown', event => {
+    if (!actions.hidden && event.key === 'Escape') {
+      event.preventDefault();
+      showActions(false);
+      more.focus({preventScroll:true});
+    }
+  });
+  mobile.addEventListener('change', syncHeader);
+  if (mobile.matches) syncHeader();
+
   // Keep this page's choices by server ID across polls and rotation.
   const folded = new Set();
 

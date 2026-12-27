@@ -90,6 +90,8 @@
   .resource-line .metric-label, .resource-line .metric-value, .storage-row { font-size: 13px }
   .storage-label, .node-usage { font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em }
   .storage-path { text-transform: none; letter-spacing: 0 }
+  .storage-row:has([data-risk]) { gap: 3px }
+  .storage-values[data-risk] { gap: 2px; font-size: min(1em, 12px) }
   .node-usage { grid-area: 6/1; color: var(--text-secondary); white-space: nowrap }
   .node-usage strong { margin-left: 6px; font-size: 13px; color: var(--metric-calm) }
   .node-model-badge { grid-area: 6/2/7/-1; max-width: 100%; background: none; font-size: 12px; padding: 0 }

@@ -29,7 +29,6 @@ function slurmResources(node) {
   return {cpu, ram};
 }
 const stateNames = {R: 'RUNNING', PD: 'PENDING', CG: 'COMPLETING', S: 'SUSPENDED', CF: 'CONFIGURING', CD: 'COMPLETED', F: 'FAILED', CA: 'CANCELLED', TO: 'TIMEOUT'};
-const stateLabels = {RUNNING: 'Running', PENDING: 'Pending', COMPLETING: 'Completing', SUSPENDED: 'Suspended', CONFIGURING: 'Configuring', COMPLETED: 'Completed', FAILED: 'Failed', CANCELLED: 'Cancelled', TIMEOUT: 'Timed out'};
 const kstClock = new Intl.DateTimeFormat('en-GB', {month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Seoul'});
 const kstTime = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Seoul'});
 const timeText = at => kstTime.format(at) + ' KST';
@@ -322,9 +321,9 @@ function isUnallocated(n, g) {
 function gpuJobsMarkup(n, g, compactCard = false) {
   const index = compactCard ? `<span class="gpu-job-index gpu-id">GPU ${esc(g.index)}</span>` : '';
   const empty = (message, idle = false) => compactCard
-    ? `<div class="gpu-job-unlinked gpu-job-vacant" title="${esc(message)}"><span class="gpu-card-header">${idle ? '' : `<span class="gpu-job-status${message === 'Unallocated' ? ' idle-note' : ''}">${esc(message)}</span>`}${index}</span><span class="gpu-job-name gpu-job-placeholder" aria-hidden="true">&nbsp;</span>${idle ? `<span class="sr-only">${esc(message)}</span>` : ''}</div>`
+    ? `<div class="gpu-job-unlinked gpu-job-vacant" title="${esc(message)}"><span class="gpu-card-header">${idle ? '' : `<span class="gpu-job-status${message === 'Unallocated' ? ' idle-note' : ''}">${message === 'Offline' ? icon('offline') : ''}${esc(message)}</span>`}${index}</span><span class="gpu-job-name gpu-job-placeholder" aria-hidden="true">&nbsp;</span>${idle ? `<span class="sr-only">${esc(message)}</span>` : ''}</div>`
     : `<span class="gpu-job-empty">${esc(message)}</span>`;
-  if (nodeStatus(n).connection === 'Off') return empty('Server Off · GPU unavailable', true);
+  if (nodeStatus(n).connection === 'Off') return empty(compactCard ? 'Offline' : 'Server Off · GPU unavailable');
   if (n.stale && !lastKnown(n.receivedAt)) return empty('GPU data stale');
   if (g.error && !g.allocationRecords?.length) return empty('GPU report unavailable');
   if (n.isCloud) return !g.processes.length ? empty(n.stale ? 'No process in last report' : 'No process observed', !n.stale) : `${compactCard ? `<div class="gpu-card-header">${index}</div>` : ''}${cloudProcessesMarkup(n, g)}`;
@@ -344,7 +343,7 @@ function gpuJobsMarkup(n, g, compactCard = false) {
     const qos = freshJobData ? record.job?.raw?.qos : null;
     let pool = gpuJobPools.get(`${n.id}:${qos}`);
     if (freshJobData && ndmiSlot) pool = position === 0 ? {label:'NDMI', title:'NDMI project GPU'} : null;
-    const badge = compactCard && pool ? `<span class="gpu-pool-badge" translate="no" title="${esc(pool.title)}">${esc(pool.label)}</span>` : '';
+    const badge = compactCard && pool ? `<span class="gpu-pool-badge" data-pool="${esc(pool.label)}" translate="no" title="${esc(pool.title)}">${esc(pool.label)}</span>` : '';
     const side = badge ? `<span class="gpu-card-tags">${badge}${position === 0 ? index : ''}</span>` : position === 0 ? index : '';
     const identity = record.jobId ? `<span class="gpu-job-id">${esc(record.jobId)}</span><span class="gpu-job-separator" aria-hidden="true">-</span>` : '';
     const meta = `<span class="gpu-job-meta" translate="no">${identity}<span class="gpu-job-user" title="${source} · User: ${esc(user)}">${esc(userLabel)}</span></span>`;
@@ -453,8 +452,8 @@ function storageMarkup(n, detailed = false) {
   const stale = n.stale && !lastKnown(n.receivedAt);
   const raw = n.raw || {};
   const disks = [
-    {label: 'Main disk', path: raw.disk_path, total: raw.total_disk_gb, free: raw.free_disk_gb, used: raw.used_disk_gb},
-    {label: 'Data disk', path: raw.subdisk_path, total: raw.total_subdisk_gb, free: raw.free_subdisk_gb, used: raw.used_subdisk_gb}
+    {label: 'Main disk', warnGiB: 100, path: raw.disk_path, total: raw.total_disk_gb, free: raw.free_disk_gb, used: raw.used_disk_gb},
+    {label: 'Data disk', warnGiB: 500, path: raw.subdisk_path, total: raw.total_subdisk_gb, free: raw.free_subdisk_gb, used: raw.used_subdisk_gb}
   ].filter(disk => disk.path || [disk.total, disk.free, disk.used].some(value => validNumber(value) !== null));
   return `<div class="node-storage ${stale ? 'is-stale' : ''}" aria-label="Storage usage and available space">${disks.length ? disks.map(disk => {
     const total = validNumber(disk.total) !== null && disk.total > 0 ? disk.total : null;
@@ -464,13 +463,20 @@ function storageMarkup(n, detailed = false) {
     // by lab members. Allow one-decimal rounding in the three measurements.
     const capacity = used !== null && free !== null && used + free <= total + 0.2 ? used + free : null;
     const value = !stale && capacity > 0 ? used / capacity * 100 : null;
+    // A high percentage alone is common on multi-terabyte data volumes.
+    let risk = '';
+    if (value !== null && fresh(n.receivedAt)) {
+      if (free <= 20) risk = 'Critical';
+      else if (value >= 95 && free <= disk.warnGiB) risk = 'Warning';
+    }
+    const alert = risk ? `<span role="img" aria-label="${risk}: low disk space">${icon('warning')}</span>` : '';
     const usage = value === null ? '—' : (value > 99 && value < 100 ? (value > 99.9 ? '>99.9%' : value.toFixed(1) + '%') : percent(value));
     const space = v => v === null ? 'Not reported' : `${compactGiB(v)} GiB`;
     const description = stale ? 'Stale report · Awaiting fresh data' : `${usage} of usable space used · ${space(free)} free · ${space(total)} total`;
     const detail = detailed && !stale ? `<span class="storage-detail">${space(used)} used · ${space(total)} total capacity</span>` : '';
     const reading = stale ? '<span class="storage-stale">Stale report</span>'
       : `<strong>${usage} used</strong> · <span>${free === null ? '—' : space(free)} free</span>`;
-    return `<div class="storage-disk"><div class="storage-row" title="${esc(description)}"><span class="storage-label"><span>${disk.label}<span class="storage-colon">:</span></span> <span class="storage-path" translate="no" title="${esc(disk.path || 'Path not reported')}">${esc(disk.path || '—')}</span></span><span class="storage-values">${reading}</span></div>${usageMeterMarkup(`${disk.label} usable space used`, value, 'storage-meter')}${detail}</div>`;
+    return `<div class="storage-disk"><div class="storage-row" title="${risk ? risk + ' · ' : ''}${esc(description)}"><span class="storage-label"><span>${disk.label}<span class="storage-colon">:</span></span> <span class="storage-path" translate="no" title="${esc(disk.path || 'Path not reported')}">${esc(disk.path || '—')}</span></span><span class="storage-values"${risk ? ` data-risk="${risk}"` : ''}>${alert}${reading}</span></div>${usageMeterMarkup(`${disk.label} usable space used`, value, 'storage-meter')}${detail}</div>`;
   }).join('') : `<p class="storage-empty">${stale ? 'Awaiting fresh data' : 'Not reported'}</p>`}</div>`;
 }
 // Keep the last rendered fragments, never the mutable report objects. A new
@@ -668,7 +674,7 @@ renderJobs = function() {
   $('#total-jobs').textContent = hasSlurm && !stale ? all.length : '—';
   $('#running-jobs').textContent = hasSlurm && !stale ? all.filter(j => j.state === 'RUNNING').length : '—';
   $('#pending-jobs').textContent = hasSlurm && !stale ? all.filter(j => j.state === 'PENDING').length : '—';
-  const nextRows = visible.length ? visible.map(j => `<tr data-motion-row="${esc(j.id)}" data-job-state="${esc(j.state)}"><td class="mono" translate="no">${esc(j.id)}</td><td class="job-name-cell" translate="no"><button class="job-name" data-job="${esc(j.id)}" title="${esc(j.name)}">${pinnedJobs.size && pinnedJobs.has(jobKey(j)) ? '<span class="pinned-marker" role="img" aria-label="Pinned">★</span> ' : ''}${esc(j.name)}</button></td><td><span class="job-user" translate="no">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">${priorityCell(j)}</td><td class="mono">${esc(j.gpus)}</td><td class="job-target-cell ${j.state === 'PENDING' ? 'pending-reason' : 'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${esc(j.id)}" aria-label="Job ${esc(j.id)} details">${icon('arrow')}</button></td></tr>`).join('') : `<tr><td colspan="7" class="empty-state">${initialLoad() ? 'Loading…' : liveState.mode === 'live' && !liveState.snapshot?.slurm ? liveState.error ? 'Slurm data is unavailable while the request is failing.' : 'Waiting for Slurm reports.' : jobs.length === 0 ? (stale ? 'No jobs in the last received report.' : 'No jobs in the latest report.') : 'No matching jobs. Try another search or filter.'}</td></tr>`;
+  const nextRows = visible.length ? visible.map(j => `<tr data-motion-row="${esc(j.id)}" data-job-state="${esc(j.state)}"><td class="mono" translate="no">${esc(j.id)}</td><td class="job-name-cell" translate="no"><button class="job-name" data-job="${esc(j.id)}" title="${esc(j.name)}">${pinnedJobs.size && pinnedJobs.has(jobKey(j)) ? '<span class="pinned-marker" role="img" aria-label="Pinned">★</span> ' : ''}${esc(j.name)}</button></td><td><span class="job-user" translate="no">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">${priorityCell(j)}</td><td class="mono">${esc(j.gpus)}</td><td class="job-target-cell ${j.state === 'PENDING' ? 'pending-reason' : 'mono'}">${jobTargetMarkup(j, timeLimitHint(j, slurm?.receivedAt))}</td><td><button class="table-arrow" data-job="${esc(j.id)}" aria-label="Job ${esc(j.id)} details">${icon('arrow')}</button></td></tr>`).join('') : `<tr><td colspan="7" class="empty-state">${initialLoad() ? 'Loading…' : liveState.mode === 'live' && !liveState.snapshot?.slurm ? liveState.error ? 'Slurm data is unavailable while the request is failing.' : 'Waiting for Slurm reports.' : jobs.length === 0 ? (stale ? 'No jobs in the last received report.' : 'No jobs in the latest report.') : 'No matching jobs. Try another search or filter.'}</td></tr>`;
   if (nextRows !== previousJobMarkup) {
     $('#job-rows').innerHTML = nextRows;
     previousJobMarkup = nextRows;
@@ -743,14 +749,24 @@ function durationText(seconds) {
   }
   return chunks.join(' ') || '0s';
 }
-function runtimeDetails(job, report) {
-  const limit = durationSeconds(job.raw.time_limit, true);
+function runtimeAtReport(job, report) {
+  const limit = durationSeconds(job.raw?.time_limit, true);
   const elapsed = durationSeconds(job.elapsed);
+  const left = job.state === 'RUNNING' && limit > 0 && elapsed !== null && fresh(report) ? limit - elapsed : null;
+  return {limit, elapsed, left};
+}
+function timeLimitHint(job, report) {
+  const {left} = runtimeAtReport(job, report);
+  if (left === null || left > 15 * 60) return '';
+  const label = left <= 0 ? 'Limit reached' : `${durationText(left)} left`;
+  return `<span class="job-limit" title="Slurm time limit at last report">${icon('clock')}<span class="sr-only">Slurm time limit at last report: </span>${label}</span>`;
+}
+function runtimeDetails(job, report) {
+  const {limit, elapsed, left} = runtimeAtReport(job, report);
   const requested = job.raw.time_limit === 'UNLIMITED' ? 'Unlimited' : durationText(limit);
   const rows = detailItem('Requested time limit', requested)
     + detailItem('Elapsed', jobIsPending(job) ? 'Not started' : durationText(elapsed));
-  if (job.state !== 'RUNNING' || limit === null || limit <= 0 || elapsed === null || !fresh(report)) return rows;
-  const left = limit - elapsed;
+  if (left === null) return rows;
   if (left <= 0) return rows + detailItem('Time remaining', 'Limit reached');
   const end = report + left * 1000;
   return rows + detailItem('Time remaining at report', durationText(left)) + detailItem('Time limit reached at (est.)', clockText(end));
