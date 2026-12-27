@@ -2,14 +2,14 @@
 export const STATIC_ASSETS = new Set([
   '/index.html', '/design-system.css', '/styles.css', '/polling.css', '/design-classic.css',
   '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png',
-  '/theme.js', '/install.js', '/motion.css', '/motion.js', '/app.js', '/gpu-jobs.js', '/live.js',
+  '/theme.js', '/install.js', '/motion.css', '/motion.js', '/lab-users.js', '/app.js', '/gpu-jobs.js', '/live.js',
   '/compact.css', '/mobile.css', '/mobile.js',
   '/sbatch-rankings.js', '/sbatch-rankings.css', '/a100.html', '/a100.css', '/a100.js'
 ]);
 
 export function assetPath(path) {
   if (path === '/') return '/index.html';
-  if (path === '/a100' || path === '/a100/') return '/a100.html';
+  if (path === '/aigs' || path === '/aigs/' || path === '/a100' || path === '/a100/') return '/a100.html';
   return path;
 }
 

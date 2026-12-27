@@ -356,7 +356,7 @@ assert.ok(queries.every(sql=>/\breports\b/.test(sql)));
 if(process.argv[2]){const real=JSON.parse(readFileSync(process.argv[2],'utf8'));assert.equal((await call('/api/report/node','POST',real.node,reportHeaders)).status,200);assert.equal((await call('/api/report/slurm','POST',real.slurm,reportHeaders)).status,200);snapshot=await(await call('/api/snapshot','GET',null,{'oai-authenticated-user-id':'test'})).json();assert.equal(snapshot.slurm.data.squeue.length,real.slurm.squeue.length);assert.equal(snapshot.nodes.find(n=>n.data.server_name===real.node.server_name).data.gpus.length,real.node.gpus.length);console.log('Real agent fixture: both reports accepted and retrieved.');}
 assert.equal((await call('/api/unknown')).status,404);
 // Verify both emitted pages against the bytes each asset URL actually serves.
-for (const [page, file] of [['/', '/index.html'], ['/a100/', '/a100.html']]) {
+for (const [page, file] of [['/', '/index.html'], ['/aigs/', '/a100.html'], ['/a100/', '/a100.html']]) {
   const response = await call(page);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-cache');

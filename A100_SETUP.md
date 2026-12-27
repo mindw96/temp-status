@@ -1,20 +1,23 @@
-# A100 Kubernetes status
+# AIGS Kubernetes status
 
-The A100 page is independent of the existing Slurm dashboard:
+The AIGS page is independent of the existing Slurm dashboard.
+The page name changed. Report paths, cluster ID and token names remain compatible.
 
-- Page: `https://status.nlp.io.kr/a100`
+- Page: `https://status.nlp.io.kr/aigs` (legacy `/a100` also works)
 - Report receiver: `POST /api/a100/report`
 - Public snapshot: `GET /api/a100/snapshot`
 - Authentication: a **dedicated** `A100_REPORT_TOKEN`, sent as `X-Status-Token`.
 
-The login node sends outbound HTTPS; no campus inbound port is opened. Existing
-Slurm collectors, dashboard reports, and Kubernetes workloads remain unchanged.
-This shares the existing Render service, so service restarts affect both pages.
+The Server1 relay reads the lab's kweb status page every 30 seconds and sends
+reports to the existing Render service. Its optional `pods[].age_minutes` is
+time since Pod creation, rounded down to hours after the first day. The page
+shows the oldest age when all running Pods report one. Only a known Job start
+time enables Runtime. Both pages share the same Render service.
 
-## What the collector measures
+## Alternative direct collector
 
 `agents/a100_agent.py` requires Python 3.8+, `kubectl`, and the existing GPFS quota
-command on the A100 login node. It uses only Python's standard library.
+command on the AIGS login node. It uses only Python's standard library.
 
 - Queries namespace Pods with `--field-selector=status.phase=Running`, then
   fetches only their owning Jobs by name. Completed/failed history and queued
@@ -76,7 +79,7 @@ forwarding the token to another location.
 
 ## Validate before starting
 
-These commands run on the A100 login node from the private agent directory:
+These commands run on the AIGS login node from the private agent directory:
 
 ```bash
 # No token needed; this performs read-only collection and does not transmit.
@@ -141,5 +144,5 @@ not reassigned to new workloads. Storage polling failures are retried at the nor
 The agent receives no commands from the report receiver. To retire the temporary
 server, remove only its dedicated cron entry, stop the PID recorded in its
 `a100-agent.lock` after checking its command, then revoke `A100_REPORT_TOKEN` in
-Render. Keep or remove the A100 page separately. Do not delete or modify any
+Render. Keep or remove the AIGS page separately. Do not delete or modify any
 Kubernetes Job as part of retiring the monitor.

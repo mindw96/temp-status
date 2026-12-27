@@ -2,9 +2,9 @@
 
 연구실 GPU·Slurm 대시보드의 소스 저장소입니다. 현재 기본 배포 주소는 **[연구실 대시보드](https://status.nlp.io.kr/)**이며 로그인 없이 열람할 수 있습니다. 기존 Render `temp-status` 서비스에 연결한 도메인이므로 새 Blueprint나 서비스를 만들 필요는 없습니다. 설정과 새 환경에 배포하는 방법은 [Render 운영 안내](RENDER_SETUP.md)를 참고하세요.
 
-A100은 대여 기간에만 연결되며, 대여 기간 외에는 보고서가 없어도 정상입니다. 임시 Kubernetes 환경은 **[A100 작업 현황](https://status.nlp.io.kr/a100)**에서 별도로 확인합니다. 작업별 GPU 활동·VRAM, 연구실 GPU 요청 쿼터와 GPFS 저장공간을 표시하며, 기존 Slurm 페이지와 수신 토큰·데이터를 분리합니다. 수집기 설치와 종료 방법은 [A100 운영 안내](A100_SETUP.md)를 참고하세요.
+AIGS은 대여 기간에만 연결되며, 대여 기간 외에는 보고서가 없어도 정상입니다. 임시 Kubernetes 환경은 **[AIGS 작업 현황](https://status.nlp.io.kr/aigs)**에서 별도로 확인합니다. 기존 `/a100` 링크도 그대로 동작합니다. 작업별 GPU 활동·VRAM, 연구실 GPU 요청 쿼터와 GPFS 저장공간을 표시하며, 기존 Slurm 페이지와 수신 토큰·데이터를 분리합니다. 수집기 설치와 종료 방법은 [AIGS 운영 안내](A100_SETUP.md)를 참고하세요.
 
-A100 화면은 **Running jobs**만 표시합니다. 완료·실패·대기 작업은 수집·전송·화면에서 제외하며, 사용자 필터와 검색은 실행 중인 작업에 적용됩니다. 작업이 더 이상 실행 중으로 보고되지 않으면 카드가 사라지고 열린 상세창도 해당 작업이 현재 목록에 없음을 표시합니다. GPU UTIL·VRAM, 연구실 GPU 할당량과 공유 저장공간은 계속 갱신합니다.
+AIGS 화면은 **Running jobs**만 표시합니다. 완료·실패·대기 작업은 수집·전송·화면에서 제외하며, 사용자 필터와 검색은 실행 중인 작업에 적용됩니다. 작업이 더 이상 실행 중으로 보고되지 않으면 카드가 사라지고 열린 상세창도 해당 작업이 현재 목록에 없음을 표시합니다. GPU UTIL·VRAM, 연구실 GPU 할당량과 공유 저장공간은 계속 갱신합니다.
 
 Render에서는 동일한 화면과 API를 Node 서버로 실행하며 최신 보고만 메모리에 보관합니다. 홈페이지 배포와 수집기 연결은 별도이므로 실제 데이터 수신 여부는 화면의 노드·Slurm 보고 시각으로 확인합니다. [Cloudflare 대체 배포](https://temp-status.mindw96-3c8.workers.dev/)의 설치 방법은 [Cloudflare 설정 안내](SETUP.md)에 유지합니다. [기존 Sites 대시보드](https://lattice-lab-gpu.mindw96.chatgpt.site/)는 별도의 비공개 배포입니다.
 
@@ -23,6 +23,7 @@ GitHub 업로드에는 웹 화면, 수신 API, D1 스키마, 수집기 연결 �
 - 실시간 보고와 명시적으로 분리된 가상 예시 모드
 - Server1~4의 GPU별 Job ID·사용자·작업명
 - 노드별 GPU 연산, 전체 VRAM 점유, CPU 및 RAM
+- 여러 GPU에 할당된 작업 카드에 마우스를 올리거나 Tab 키로 포커스를 옮기면, Slurm의 Job ID와 사용자명이 일치하는 GPU가 함께 강조됩니다. 현재 할당 정보가 확인된 경우에만 표시합니다.
 - 작업명·사용자·ID·요청 서버 검색, 사용자·서버·상태 필터, 10행 페이지 이동, 상세 정보
 - 작업 표의 Partition·Elapsed 열을 제외하고 Job name을 넓게 표시하며 긴 이름은 두 줄까지 표시
 - GPU 사용 추이 및 파티션 현황 패널은 표시하지 않으며 이력 저장·조회도 수행하지 않음
@@ -30,9 +31,11 @@ GitHub 업로드에는 웹 화면, 수신 API, D1 스키마, 수집기 연결 �
 - 수동 **Refresh Now** 버튼은 상단의 최근 수신 시각 옆에 표시. 정상 상태의 경과 시간 배너·상태 범례는 없으며, 대기·실제 조회 오류는 필요할 때만 표시
 - 노드 수신 시각과 Slurm 수신 시각을 별도로 표시
 - 우측 상단에서 라이트·다크 모드 전환. 처음에는 기기 설정을 따르고, 직접 선택한 모드는 브라우저에 저장
-- 메인과 A100 페이지에서 `Classic`을 누르면 이전 연구실 대시보드 디자인으로 전환되고 `Modern`을 누르면 기본 디자인(v261011)으로 돌아갑니다. 디자인과 라이트·다크 모드 선택은 브라우저에 각각 저장됩니다.
+- 메인과 AIGS 페이지에서 `Classic`을 누르면 이전 연구실 대시보드 디자인으로 전환되고 `Modern`을 누르면 기본 디자인(v261011)으로 돌아갑니다. 디자인과 라이트·다크 모드 선택은 브라우저에 각각 저장됩니다.
 
 ## 화면 수정과 자동 배포
+
+- 두 화면의 사용자 표시 이름은 `public/lab-users.js`에서 관리합니다. 그룹과 서버 정보는 메인 대시보드에만 적용됩니다.
 
 - 가로 1024px 이상에서 GPU 0이 화면 상단에 오도록 스크롤하면 GPU 0–7을 한 화면에서 볼 수 있습니다. `public/compact.css`는 상단 메뉴와 서버 요약의 간격을 유지하고, 표시 높이가 970px 미만일 때 GPU 카드의 여백만 줄입니다. 높이 755px 이하에서는 VRAM 용량을 사용률 옆으로 옮깁니다. 여러 작업이 있는 GPU에서 `+N more`를 선택하면 해당 장치의 전체 목록이 열립니다.
 - `public/mobile.css`와 `public/mobile.js`는 740px 이하의 Jobs 바로가기, 서버별 접기, 작업 카드와 정렬을 담당합니다. 접은 상태는 열어 둔 페이지에서 수집 갱신과 화면 회전 후에도 유지됩니다.
@@ -40,7 +43,7 @@ GitHub 업로드에는 웹 화면, 수신 API, D1 스키마, 수집기 연결 �
 
 `public/design-classic.css`는 이전 대시보드의 그라데이션, 서버 요약과 GPU 배치를 적용합니다. Classic에서만 Pretendard Variable을 불러옵니다. CPU·RAM 숫자는 두 디자인 모두 Slurm의 여유량 / 전체 용량을 표시하며 Classic의 막대는 할당률을 나타냅니다.
 
-`public/design-system.css`와 `public/styles.css`가 기본 디자인인 v261011의 색상·카드·반응형 배치와 Noto Sans / Noto Sans KR 폰트를 정의합니다. A100 페이지는 `public/a100.css`를 함께 사용합니다. 이전 `design-vapple*.css`와 `design-vtoss*.css`는 이력 보존용으로 남아 있지만 현재 페이지에서는 로드하지 않습니다. 화면 상태와 API는 기존 JavaScript를 사용하며, `public/theme.js`는 테마 선택과 저장을 담당합니다.
+`public/design-system.css`와 `public/styles.css`가 기본 디자인인 v261011의 색상·카드·반응형 배치와 Noto Sans / Noto Sans KR 폰트를 정의합니다. AIGS 페이지는 `public/a100.css`를 함께 사용합니다. 이전 `design-vapple*.css`와 `design-vtoss*.css`는 이력 보존용으로 남아 있지만 현재 페이지에서는 로드하지 않습니다. 화면 상태와 API는 기존 JavaScript를 사용하며, `public/theme.js`는 테마 선택과 저장을 담당합니다.
 
 화면 구성과 문구는 `public/index.html`, 색상·간격·레이아웃은 `public/styles.css`, 공통 화면 기능과 노드 표시 이름은 `public/app.js`, 실제 수신 데이터 표시는 `public/live.js`에서 수정합니다. `public/app.js`의 `nodeDisplayNames`는 `devbox → Server1`, `server2 → Server2`, `ubuntu → Server3`, `server4 → Server4`를 화면에만 적용합니다. 수집기와 DB의 hostname, 노드 연결 키는 변경하지 않습니다.
 

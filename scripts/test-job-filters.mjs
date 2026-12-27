@@ -50,7 +50,7 @@ const context = vm.createContext({document, structuredClone, Date, Intl, AbortCo
   window: {addEventListener() {}, dashboardMotion: {openDialog(dialog) {dialog.showModal();}}}, setTimeout() {return 1;}, clearTimeout() {},
   fetch() {requests++; throw new Error('Filters must not request data');}
 });
-for (const name of ['app.js', 'gpu-jobs.js', 'live.js']) {
+for (const name of ['lab-users.js', 'app.js', 'gpu-jobs.js', 'live.js']) {
   vm.runInContext(await readFile(new URL(`../public/${name}`, import.meta.url), 'utf8'), context);
 }
 const evaluate = code => vm.runInContext(code, context);
@@ -95,7 +95,7 @@ const freshRules = () => evaluate(`liveState.error = null;
 freshRules();
 element('#show-rules').dispatch('click');
 assert.match(element('#dialog-content').innerHTML, /GPU allocation rules/);
-const ruleSection = node => element('#dialog-content').innerHTML.split('<h3>' + node + '</h3>')[1].split('</section>')[0];
+const ruleSection = node => element('#dialog-content').innerHTML.split('<h3 translate="no">' + node + '</h3>')[1].split('</section>')[0];
 const ruleRow = (node, pool) => {
   const row = ruleSection(node).split('<th scope="row">' + pool + '</th>')[1].split('</tr>')[0];
   return [...row.matchAll(/<td[^>]*>([^<]+)<\/td>/g)].map(match => match[1]);
@@ -494,7 +494,7 @@ const groupQueue = [
 const groupFilter = element('#job-group-filter');
 report(groupQueue);
 assert.match(groupFilter.innerHTML, /<option value="">All groups<\/option>/);
-assert.match(groupFilter.innerHTML, /<option value="RAG&amp;Reasoning">RAG&amp;Reasoning<\/option>/);
+assert.match(groupFilter.innerHTML, /<option translate="no" value="RAG&amp;Reasoning">RAG&amp;Reasoning<\/option>/);
 element('#next-page').onclick();
 assert.equal(evaluate('liveState.page'), 2);
 groupFilter.dispatch('change', 'RAG&Reasoning');

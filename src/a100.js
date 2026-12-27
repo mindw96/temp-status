@@ -57,8 +57,9 @@ export function validateA100Report(payload) {
     ids.add(id);
     const pods = list(job.pods ?? [], 64, 'pods').map(pod => {
       if (!object(pod)) throw new Error('Invalid pod');
+      const age = integer(pod.age_minutes, 10000 * 24 * 60 - 1);
       return {name: identity(pod.name, 'pod name', POD_NAME_MAX), phase: STATES.get(string(pod.phase).toLowerCase()) || 'Unknown',
-        restarts: integer(pod.restarts, Number.MAX_SAFE_INTEGER)};
+        restarts: integer(pod.restarts, Number.MAX_SAFE_INTEGER), ...(age === null ? {} : {age_minutes: age})};
     }).filter(pod => pod.phase === 'Running');
     const gpuIds = new Set();
     const gpus = list(job.gpus ?? [], 64, 'gpus').map(gpu => {

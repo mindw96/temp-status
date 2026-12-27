@@ -9,6 +9,12 @@ const modern = 'v261011';
 
 for (const page of ['index.html', 'a100.html']) {
   const html = await asset(page);
+  const search = html.match(/<input [^>]*type="search"[^>]*>/)?.[0];
+  for (const attribute of ['autocomplete="off"', 'autocapitalize="off"', 'spellcheck="false"']) {
+    assert.ok(search?.includes(attribute), page + ' ' + attribute);
+  }
+  assert.match(html, page === 'index.html' ? /href="\/aigs".*?>AIGS<\/span>/ : /<title>NLP Lab\. AIGS Status<\/title>/);
+  assert.doesNotMatch(html, /A100/);
   assert.match(html.split('<link rel="stylesheet"')[0], /<script src="\/?theme\.js"><\/script>/, page);
   const buttons = [...html.matchAll(/<button\b[^>]* id="(theme|design)-toggle"[^>]*>.*?<\/button>/gs)];
   assert.deepEqual(buttons.map(button => button[1]).sort(), ['design', 'theme'], page);

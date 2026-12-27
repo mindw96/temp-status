@@ -64,8 +64,9 @@
     const item = element('li', 'sbatch-rankings-record');
     const count = element('span', 'sbatch-rankings-count', numberFormat.format(record.count));
     count.append(element('small', '', record.count === 1 ? 'job' : 'jobs'));
-    item.append(element('span', 'sbatch-rankings-position', String(index + 1)),
-      element('span', 'sbatch-rankings-user', userLabel(record.user)), count);
+    const user = element('span', 'sbatch-rankings-user', userLabel(record.user));
+    user.translate = false;
+    item.append(element('span', 'sbatch-rankings-position', String(index + 1)), user, count);
     return item;
   }
 

@@ -16,7 +16,8 @@ function page(file, response) {
   };
   const document = node('document');
   document.createElement = document.createTextNode = node;
-  runInNewContext(readFileSync(new URL(`../public/${file}.js`, import.meta.url), 'utf8'), {
+  const scripts = file === 'a100' ? ['lab-users',file] : [file];
+  runInNewContext(scripts.map(name => readFileSync(new URL(`../public/${name}.js`, import.meta.url), 'utf8')).join('\n'), {
     document, window:node('window'), Date, AbortController, setTimeout, clearTimeout, setInterval, clearInterval,
     fetch:async () => {
       requests.push(Date.now());
@@ -111,7 +112,7 @@ const freshRental = () => {
     quota:{gpu_used:3, gpu_limit:8, collected_at:time},
     storage:{used_bytes:1024 ** 3, limit_bytes:2 * 1024 ** 3, collected_at:time},
     jobs:[
-      {name:'train', owner:'mindw', status:'Running', reason:'ImagePullBackOff',
+      {id:'j1', name:'train', owner:'mindw', status:'Running', reason:'ImagePullBackOff', pods:[{age_minutes:0}],
         gpus:[{collected_at:time, utilization_pct:23, memory_used_mib:256, memory_total_mib:1024}]},
       {name:'test', owner:'kangjh', status:'Running'},
       {name:'old', owner:'mindw', status:'Succeeded'}
@@ -132,6 +133,8 @@ assert.doesNotMatch(grid.innerHTML, /Running|old/);
 assert.match(grid.innerHTML, /width:23%;--a100-hue:140/);
 assert.match(grid.innerHTML, /width:25%;--a100-hue:140/);
 assert.match(grid.innerHTML, /retry the image download/);
+assert.match(grid.innerHTML, /Pod age &lt; 1m/);
+assert.match(grid.innerHTML, /Runtime unavailable/);
 assert.match(grid.innerHTML, /23%.*25%/);
 search.compositionstart();
 search.input({target:{value:'ㅁ'},isComposing:true});
@@ -145,23 +148,57 @@ search.input({target:{value:'  TEST '}});
 assert.match(grid.innerHTML, />test</);
 search.input({target:{value:'   '}});
 assert.equal(active.textContent, '2');
+assert.match(grid.innerHTML, /aria-label="train GPU utilization"/);
+const owner = rental.node('#a100-owner');
+let optionWrites = 0, options = owner.innerHTML;
+Object.defineProperty(owner, 'innerHTML', {
+  get() {return options;},
+  set(html) {optionWrites++; options = html; this.value = '';}
+});
+owner.value = 'mindw';
+owner.change({target:owner});
 rentalSnapshot = freshRental();
+const train = rentalSnapshot.report.jobs[0];
+train.gpus.push({...train.gpus[0]});
+train.pods = [{age_minutes:61}, {age_minutes:1560}];
 rentalSnapshot.report.quota.gpu_used = 8;
 await advance(30_000);
 assert.match(summary.innerHTML, />0 .*remaining/);
+assert.match(grid.innerHTML, /Oldest Pod age 1d 2h/);
+assert.equal(optionWrites, 0, 'polling the same owners leaves the open select untouched');
+assert.equal(active.textContent, '1 / 2');
+for (const ordinal of [1,2]) {
+  for (const metric of ['utilization','memory usage']) {
+    assert.ok(grid.innerHTML.includes(`aria-label="train GPU ${ordinal} of 2 ${metric}"`));
+  }
+}
 rentalSnapshot = freshRental();
+rentalSnapshot.report.jobs[0].owner = 'visitor';
+await advance(30_000);
+assert.equal(optionWrites, 1);
+assert.match(owner.innerHTML, /민동욱\(mindw\)/);
+assert.match(owner.innerHTML, />visitor<\/option>/);
+assert.equal(owner.value, 'mindw', 'keep the selected owner when their jobs disappear');
+assert.equal(active.textContent, '0 / 2');
+owner.value = '';
+owner.change({target:owner});
+rentalSnapshot = freshRental();
+rentalSnapshot.report.jobs[0].started_at = iso(Date.now() - 120_000);
 rentalSnapshot.report.errors = ['quota_unavailable'];
 await advance(30_000);
 assert.match(summary.innerHTML, /Lab quota is unavailable/);
+assert.match(grid.innerHTML, />2m<\/span>/);
+assert.doesNotMatch(grid.innerHTML, /Pod age/);
 assert.doesNotMatch(summary.innerHTML, />5 .*remaining|3 \/ 8/);
 assert.equal(active.textContent, '2');
 rentalSnapshot = freshRental();
+rentalSnapshot.report.jobs[0].pods = [{age_minutes:10}, {}];
 rentalSnapshot.report.collected_at = iso(Date.now() - 181_000);
 await advance(30_000);
 assert.match(connection.textContent, /report is stale/);
 assert.match(summary.innerHTML, /Lab quota data is stale/);
 assert.equal(active.textContent, '—');
-assert.doesNotMatch(grid.innerHTML, /23%|25%/);
+assert.doesNotMatch(grid.innerHTML, /23%|25%|Oldest Pod age/);
 rentalSnapshot = null;
 await advance(30_000);
 assert.match(connection.textContent, /HTTP 503.*last received report/);

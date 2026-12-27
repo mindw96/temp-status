@@ -10,9 +10,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="NLP Status">
   <meta name="design-version" content="v261011">
-  <meta name="description" content="GPU activity and running Kubernetes jobs for the NLP Lab A100 workspace.">
+  <meta name="description" content="GPU activity and running Kubernetes jobs for the NLP Lab AIGS workspace.">
   <script src="/theme.js"></script>
-  <title>NLP Lab. A100 Status</title>
+  <title>NLP Lab. AIGS Status</title>
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28,7 +28,7 @@
   <main id="main">
     <header class="page-heading">
       <div class="page-title-group">
-          <h1><span class="modern-title">NLP Lab. A100 Status</span><span class="classic-only classic-title">A100 <span>Dashboard</span></span></h1>
+          <h1><span class="modern-title">NLP Lab. AIGS Status</span><span class="classic-only classic-title">AIGS <span>Dashboard</span></span></h1>
         </div>
       <div class="heading-controls">
         <span id="a100-timestamp" class="snapshot">Connecting…</span>
@@ -38,14 +38,14 @@
         <button type="button" id="design-toggle" class="header-action ds-theme-toggle" aria-label="Switch to Classic design" title="Switch to Classic design"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M10 9v12"/></svg><span class="design-toggle-label">Classic</span></button>
       </div>
     </header>
-    <p id="a100-connection" class="connection-status" role="status" data-state="loading">Checking for an A100 report…</p>
+    <p id="a100-connection" class="connection-status" role="status" data-state="loading">Checking for an AIGS report…</p>
     <section id="a100-summary" class="a100-summary" aria-label="Research lab resource summary"></section>
     <section class="a100-jobs" aria-labelledby="a100-jobs-title">
       <div class="a100-section-heading">
         <div class="title-row"><h2 id="a100-jobs-title">Running jobs</h2><span class="count-chip" id="a100-active-count">—</span></div>
         <div class="a100-filters" role="group" aria-label="Filter running jobs">
           <label for="a100-owner"><span class="sr-only">User</span><select id="a100-owner"><option value="">All users</option></select></label>
-          <label class="a100-search" for="a100-search"><span class="sr-only">Search jobs or users</span><input id="a100-search" type="search" placeholder="Job or user" autocapitalize="off" spellcheck="false"></label>
+          <label class="a100-search" for="a100-search"><span class="sr-only">Search jobs or users</span><input id="a100-search" type="search" autocomplete="off" placeholder="Job or user" autocapitalize="off" spellcheck="false"></label>
         </div>
       </div>
       <div id="a100-job-cards" class="a100-job-grid"></div>
@@ -57,9 +57,10 @@
     <div class="dialog-head"><span class="eyebrow">KUBERNETES JOB</span><button type="button" id="a100-close" data-dialog-close class="icon-button" aria-label="Close details"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
     <div id="a100-dialog-content"></div>
   </dialog>
-  <noscript><p class="a100-noscript">JavaScript is required to display live A100 reports.</p></noscript>
+  <noscript><p class="a100-noscript">JavaScript is required to display live AIGS reports.</p></noscript>
   <script src="/install.js"></script>
   <script src="/motion.js"></script>
+  <script src="/lab-users.js" defer></script>
   <script src="/a100.js" defer></script>
 </body>
 </html>

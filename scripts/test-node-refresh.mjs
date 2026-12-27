@@ -17,7 +17,7 @@ const context = vm.createContext({
   window: {dashboardMotion:{}, addEventListener() {}}
 });
 const run = code => vm.runInContext(code, context);
-for (const file of ['app', 'gpu-jobs', 'live']) {
+for (const file of ['lab-users', 'app', 'gpu-jobs', 'live']) {
   run(await readFile(new URL(`../public/${file}.js`, import.meta.url), 'utf8'));
 }
 run(`liveState.snapshot = {

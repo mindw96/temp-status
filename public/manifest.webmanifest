@@ -1,7 +1,7 @@
 {
   "name": "NLP Lab. Server Status",
   "short_name": "NLP Status",
-  "description": "Monitor lab GPUs, Slurm jobs and A100 workloads.",
+  "description": "Monitor lab GPUs, Slurm jobs and AIGS workloads.",
   "lang": "en",
   "id": "/",
   "start_url": "/",

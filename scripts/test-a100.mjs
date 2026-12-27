@@ -67,6 +67,13 @@ try {
   assert.equal(JSON.stringify(current).includes('lab-server'), false);
   assert.equal(JSON.stringify(current).includes('lab-job'), false);
 
+  for (const age of [0, 85, 1440, -1, 1.5, '90', 1e10]) {
+    const payload = structuredClone(report);
+    payload.jobs[0].pods[0].age_minutes = age;
+    const pod = validateA100Report(payload).jobs[0].pods[0];
+    assert.equal(pod.age_minutes, [0, 85, 1440].includes(age) ? age : undefined);
+  }
+
   // Running standalone Pods use the Pod name as the displayed job name too.
   const podNames = [[63, 63, 2], [63, 63, 63, 61]].map(parts => parts.map(n => 'a'.repeat(n)).join('.'));
   for (const name of podNames) {
@@ -186,7 +193,7 @@ try {
   assert.equal(served.headers.get('etag'), null);
   assert.equal((await served.json()).report.jobs[0].id, 'job-uid-1');
   const etags = [];
-  for (const path of ['/a100', '/a100/', '/a100.html', '/a100.js', '/a100.css']) {
+  for (const path of ['/a100', '/a100/', '/a100.html', '/aigs', '/aigs/', '/a100.js', '/a100.css']) {
     const response = await fetch(base + path, {headers: {'Accept-Encoding': 'gzip'}});
     assert.equal(response.status, 200, path);
     assert.match(response.headers.get('cache-control'), /must-revalidate/);
@@ -194,7 +201,7 @@ try {
     assert.equal((await fetch(base + path, {headers: {'Accept-Encoding': 'gzip', 'If-None-Match': etag}})).status, 304);
     assert.equal((await fetch(base + path, {method: 'HEAD'})).status, 200);
   }
-  assert.equal(etags[0], etags[1]); assert.equal(etags[0], etags[2]);
+  assert.equal(new Set(etags.slice(0, 5)).size, 1, 'AIGS and legacy URLs serve the same page');
   // Stream the oversized body so the 413 is received after its bytes have been sent.
   const oversized = await fetch(base + '/api/a100/report', {method: 'POST', headers: {'X-Status-Token': token},
     body: Readable.from([Buffer.alloc(1024 * 1024 + 1, 32)]), duplex: 'half'});

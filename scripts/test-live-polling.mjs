@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
-const source = await Promise.all(['app.js', 'gpu-jobs.js', 'live.js'].map(name =>
+const source = await Promise.all(['lab-users.js', 'app.js', 'gpu-jobs.js', 'live.js'].map(name =>
   readFile(new URL(`../public/${name}`, import.meta.url), 'utf8')));
 const page = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 assert.match(page, /href="\/polling\.css"/);
@@ -611,12 +611,30 @@ const offlineCards = () => JSON.parse(offlineGpus.evaluate('JSON.stringify(nodes
 for (const card of offlineCards()) {
   assert.match(card, / occupied/);
   assert.match(card, /Training/);
+  assert.match(card, /data-allocation="\[&quot;1&quot;,&quot;lab-user&quot;\]"/);
+}
+// Linked highlights follow verified allocations, including the idle GPU.
+// Neither a different owner with the same ID nor another job of that owner matches.
+const linked = browser({hidden:true});
+const linkedRows = [0, 1, 2, 3].map(i => linked.element('row-' + i));
+const links = [['1','lab-user'], ['1','other'], ['1','lab-user'], ['2','lab-user']].map((data, i) =>
+  ({dataset:{allocation:JSON.stringify(data)}, closest:() => linkedRows[i]}));
+const focusLink = linked.element('#node-grid [data-allocation]:focus-visible');
+linked.evaluate('document').querySelectorAll = selector => selector.endsWith('[data-allocation]') ? links : linkedRows;
+for (const [link, expected] of [
+  [links[0], [true,false,true,false]], [links[1], [false,false,false,false]],
+  [links[2], [true,false,true,false]], [null, [false,false,false,false]]
+]) {
+  focusLink.dataset = link?.dataset || {};
+  linked.evaluate('syncLinkedGpus()');
+  assert.deepEqual(linkedRows.map(row => row.classList.contains('linked-job')), expected);
 }
 // Slurm reserved two GPUs, but one of the scheduler indices is unmapped.
 offlineGpus.evaluate('liveState.snapshot.nodes[0].data.gpus[1].slurm_gres_index=null; normalizeSnapshot(liveState.snapshot); render()');
 assert.match(offlineGpus.element('#node-grid').innerHTML, /GPUS <strong>— \/ 2/);
 assert.match(offlineCards()[0], /Training/);
 assert.match(offlineCards()[1], /Allocation unavailable/);
+assert.doesNotMatch(offlineCards()[1], /data-allocation=/);
 assert.match(offlineGpus.evaluate('jobDetailMarkup("1")'), /Server1 \/ GPU 0 \(1 of 2 mapped\)/);
 offlineGpus.evaluate('liveState.snapshot.nodes[0].data.gpus[1].slurm_gres_index=1; normalizeSnapshot(liveState.snapshot); render()');
 assert.match(offlineGpus.element('#node-grid').innerHTML, /GPUS <strong>2 \/ 2/);
@@ -656,7 +674,7 @@ assert.ok(offlineCards().every(card => !card.includes('is-offline')));
 offlineGpus.evaluate('liveState.error=null; liveState.snapshot.nodes[0].receivedAt=Date.now(); liveState.snapshot.slurm.receivedAt=Date.now()-180000; normalizeSnapshot(liveState.snapshot)');
 assert.equal(offlineGpus.evaluate('nodeStatus(nodes[0]).connection'), 'On');
 assert.equal(offlineGpus.evaluate('nodeStatus(nodes[0]).slurm'), 'Unknown');
-assert.ok(offlineCards().every(card => !card.includes('is-offline')));
+assert.ok(offlineCards().every(card => !card.includes('is-offline') && !card.includes('data-allocation=')));
 // Fresh reports restore both the active GPU and the reserved GPU with no process.
 offlineGpus.evaluate('liveState.snapshot.slurm.receivedAt=Date.now(); normalizeSnapshot(liveState.snapshot); render(); showNode("devbox");');
 for (const card of offlineCards()) {
@@ -863,8 +881,13 @@ for (const field of ['cpus', 'alloc_cpus', 'idle_cpus', 'real_memory', 'alloc_me
   assertNoFree(['cpus', 'alloc_cpus', 'idle_cpus'].includes(field) ? 'CPU' : 'RAM', 'Not reported');
 }
 
-for (const state of ['DOWN', 'MIXED+DRAIN', 'FAIL', 'MAINT', 'UNKNOWN', 'NOT_RESPONDING', 'IDLE*']) {
-  renderAllocations({state});
+const vacantGpu = 'liveState.snapshot.nodes[0].data.gpus = [{id:0, slurm_gres_index:0, processes:[]}]';
+renderAllocations({}, vacantGpu);
+assert.equal(allocations.evaluate('ruleCapacity(nodes[0])'), '1 / 1 unallocated');
+for (const state of ['DOWN', 'MIXED+DRAIN', 'FAIL', 'MAINT', 'UNKNOWN', 'UNK', 'unk+PLANNED', 'NOT_RESPONDING', 'IDLE*']) {
+  renderAllocations({state}, vacantGpu);
+  assert.equal(allocations.evaluate('ruleCapacity(nodes[0])'), '— unallocated');
+  assert.match(allocations.element('#node-grid').innerHTML, /Allocation unavailable/);
   assertNoFree('CPU', 'Unavailable');
   assertNoFree('RAM', 'Unavailable');
 }

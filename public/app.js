@@ -11,19 +11,6 @@ const nodeDisplayOrder=Object.keys(nodeDisplayNames);
 const nodeOrder=id=>{const index=nodeDisplayOrder.indexOf(id);return index<0?nodeDisplayOrder.length:index;};
 const displayNodeName=name=>Object.hasOwn(nodeDisplayNames,name)?nodeDisplayNames[name]:name;
 const displayNodeList=value=>String(value).replace(/(^|[,\s])([A-Za-z0-9_.-]+)(?=$|[,\s])/g,(_,separator,name)=>separator+displayNodeName(name));
-// Names are display labels only; username keys still identify jobs and filters.
-const userDisplayNames=Object.freeze({
-  mindw:'민동욱',kangjh:'강전휘',kimjh:'김지호',parkyr:'박양렬',parksh:'박수현',
-  kimmj:'김민재',leekh:'이건희',leesh:'이승호',choihj:'최형준',chunmei:'메이',
-  zuchi:'주치',leejg:'이준규',ahnjm:'안정민',seois:'서인석',kimgy:'김관엽',
-  kimhj:'김현주',kimyh:'김유현',leejy:'이지영',yangdj:'양동준',janghj:'장현준',
-  chasj:'차상진',choihb:'최한백',kangmk:'강민규',ryujh:'류정환',phdkimjh:'김정환',
-  leeki:'이건일',anu:'아누',kimhy:'김하영'
-});
-const displayUserName=value=>{
-  const username=String(value??'');
-  return Object.hasOwn(userDisplayNames,username)?`${userDisplayNames[username]}(${username})`:username;
-};
 // Display-only membership supplied by the lab; no system UIDs are needed here.
 const researchGroups=[
   {name:'RAG&Reasoning',members:['mindw','kangjh','choihj','leejg','kimgy','leejy','chasj','choihb','ryujh','phdkimjh','anu','kimhy']},
@@ -126,7 +113,7 @@ function chooseMyUser() {
   if (myUser) people.add(myUser);
   people.delete('Unknown');
   const options = [...people].sort(jobTextOrder.compare).map(user =>
-    `<option value="${esc(user)}">${esc(displayUserName(user))}</option>`).join('');
+    `<option translate="no" value="${esc(user)}">${esc(displayUserName(user))}</option>`).join('');
   openDialog(`<h2 id="dialog-title">My Jobs</h2>
     <p class="dialog-subtitle">Save your Slurm username on this device to filter jobs and highlight your allocated GPUs.</p>
     <form id="my-jobs-form">
@@ -259,15 +246,15 @@ function pendingReasonDetail(job) {
   const pool = code === 'QOSGrpGRES' ? pendingPool(job.raw?.qos) : null;
   const quota = pool ? `<strong class="pending-pool-usage">${esc(pendingPoolUsage(job.raw.qos, pool))}</strong>
     <button type="button" class="go-to-rules" data-pool-node="${esc(pool.node)}">View GPU rules · ${esc(displayNodeName(pool.node))}</button>` : '';
-  return `<div class="pending-reason-detail"><dt>Pending reason · ${esc(source)}</dt><dd>${esc(explanation)}${quota}</dd></div>`;
+  return `<div class="pending-reason-detail"><dt>Pending reason · <span translate="no">${esc(source)}</span></dt><dd>${esc(explanation)}${quota}</dd></div>`;
 }
 function jobTargetMarkup(job) {
-  if (!jobIsPending(job)) return `<span title="${esc(displayNodeList(job.target))}">${esc(displayNodeList(job.target))}</span>`;
+  if (!jobIsPending(job)) return `<span translate="no" title="${esc(displayNodeList(job.target))}">${esc(displayNodeList(job.target))}</span>`;
   const requested = requestedNodeList(job), label = requested ? `Requested: ${displayNodeList(requested)}` : 'Server not specified';
   const reason = pendingReason(job);
   const pool = reason.code === 'QOSGrpGRES' ? pendingPool(job.raw?.qos) : null;
   const text = pool ? `${reason.label} · ${pool.label} ${pool.used}/${pool.limit}` : reason.label;
-  return `<span class="job-requested-nodes" title="${esc(label)}">${esc(label)}</span><button type="button" class="job-reason" data-job="${esc(job.id)}" aria-haspopup="dialog" title="${esc(reason.explanation)} · ${esc(reason.source)}">${esc(text)}</button>`;
+  return `<span class="job-requested-nodes"${requested ? ' translate="no"' : ''} title="${esc(label)}">${esc(label)}</span><button type="button" class="job-reason" data-job="${esc(job.id)}" aria-haspopup="dialog"${pool || reason.label === job.target ? ' translate="no"' : ''} title="${esc(reason.explanation)} · ${esc(reason.source)}">${esc(text)}</button>`;
 }
 function jobFilterUsers() {return [...new Set(jobs.map(job => job.user))].sort((a, b) => a.localeCompare(b));}
 function jobFilterServers() {
@@ -278,7 +265,7 @@ function jobFilterServers() {
 const jobFilterMarkup = new WeakMap();
 function renderFilterSelect(selector, value, entries) {
   if (!entries.some(([id]) => id === value)) entries.push([value, `${selector === '#job-server-filter' ? displayNodeName(value) : displayUserName(value)} · No current jobs`]);
-  const select = $(selector), html = entries.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join('');
+  const select = $(selector), html = entries.map(([id, label]) => `<option${id && !id.startsWith('@') ? ' translate="no"' : ''} value="${esc(id)}">${esc(label)}</option>`).join('');
   if (jobFilterMarkup.get(select) !== html) {select.innerHTML = html; jobFilterMarkup.set(select, html);}
   select.value = value;
 }
@@ -354,7 +341,7 @@ function resetJobFilters() {
   $('#job-search').value = '';
   updateJobView();
 }
-function renderJobs(){renderJobFilters();renderJobSort();const all=jobsForFilterCounts(),rows=filteredJobs(all);$('#job-count').textContent=all.length;$('#total-jobs').textContent=all.length;$('#running-jobs').textContent=all.filter(j=>j.state==='RUNNING').length;$('#pending-jobs').textContent=all.filter(j=>j.state==='PENDING').length;$('#job-rows').innerHTML=rows.length?rows.map(j=>`<tr><td class="mono">${j.id}</td><td class="job-name-cell"><button class="job-name" data-job="${j.id}" title="${esc(j.name)}">${esc(j.name)}</button></td><td><span class="job-user">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">—</td><td class="mono">${j.gpus}</td><td class="job-target-cell ${j.state==='PENDING'?'pending-reason':'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${j.id}" aria-label="Job ${j.id} details">${icon('arrow')}</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty-state">No matching jobs. Try another search or filter.</td></tr>';$('#result-count').textContent=`Showing ${rows.length} of ${all.length} jobs`;document.querySelectorAll('.jobs-tabs [data-state]').forEach(b=>{b.classList.toggle('active',b.dataset.state===state.jobState);b.setAttribute('aria-pressed',String(b.dataset.state===state.jobState));});return rows;}
+function renderJobs(){renderJobFilters();renderJobSort();const all=jobsForFilterCounts(),rows=filteredJobs(all);$('#job-count').textContent=all.length;$('#total-jobs').textContent=all.length;$('#running-jobs').textContent=all.filter(j=>j.state==='RUNNING').length;$('#pending-jobs').textContent=all.filter(j=>j.state==='PENDING').length;$('#job-rows').innerHTML=rows.length?rows.map(j=>`<tr><td class="mono" translate="no">${j.id}</td><td class="job-name-cell" translate="no"><button class="job-name" data-job="${j.id}" title="${esc(j.name)}">${esc(j.name)}</button></td><td><span class="job-user" translate="no">${esc(displayUserName(j.user))}</span></td><td class="mono job-priority">—</td><td class="mono">${j.gpus}</td><td class="job-target-cell ${j.state==='PENDING'?'pending-reason':'mono'}">${jobTargetMarkup(j)}</td><td><button class="table-arrow" data-job="${j.id}" aria-label="Job ${j.id} details">${icon('arrow')}</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty-state">No matching jobs. Try another search or filter.</td></tr>';$('#result-count').textContent=`Showing ${rows.length} of ${all.length} jobs`;document.querySelectorAll('.jobs-tabs [data-state]').forEach(b=>{b.classList.toggle('active',b.dataset.state===state.jobState);b.setAttribute('aria-pressed',String(b.dataset.state===state.jobState));});return rows;}
 function render(){renderNodes();renderJobs();}
 function openDialog(html, eyebrow, view = '', detailId = '') {
   $('#dialog-content').innerHTML = html;
@@ -368,11 +355,11 @@ function openDialog(html, eyebrow, view = '', detailId = '') {
 }
 function showGroups(){
   const memberCount=researchGroups.reduce((total,group)=>total+group.members.length,0);
-  openDialog(`<h2 id="dialog-title">Research groups</h2><p class="dialog-subtitle">${memberCount} members</p><div class="research-groups">${researchGroups.map((group,index)=>`<section class="research-group" aria-labelledby="research-group-${index}"><div class="research-group-heading"><h3 id="research-group-${index}">${esc(group.name)}</h3><span class="count-chip" aria-label="${group.members.length} members">${group.members.length}</span></div><ul class="research-group-members">${group.members.map(username=>`<li>${esc(displayUserName(username))}</li>`).join('')}</ul></section>`).join('')}</div>`,'LAB DIRECTORY');
+  openDialog(`<h2 id="dialog-title">Research groups</h2><p class="dialog-subtitle">${memberCount} members</p><div class="research-groups" translate="no">${researchGroups.map((group,index)=>`<section class="research-group" aria-labelledby="research-group-${index}"><div class="research-group-heading"><h3 id="research-group-${index}">${esc(group.name)}</h3><span class="count-chip" aria-label="${group.members.length} members">${group.members.length}</span></div><ul class="research-group-members">${group.members.map(username=>`<li>${esc(displayUserName(username))}</li>`).join('')}</ul></section>`).join('')}</div>`,'LAB DIRECTORY');
 }
 const detailItem=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
-function showNode(id){const n=nodes.find(n=>n.id===id);if(!n)return;const assigned=jobs.filter(j=>j.target===id);openDialog(`<h2 id="dialog-title">${esc(displayNodeName(n.id))}</h2><p class="dialog-subtitle">${partitionMeta[n.partition].model} × ${n.total} · ${n.partition}</p><dl class="detail-grid">${detailItem('Slurm state',n.state)}${detailItem('Allocated GPUs',`${n.allocated} / ${n.total}`)}${detailItem('Allocated CPUs',`${n.cpuAllocated} / ${n.cpu}`)}${n.reason?detailItem('Reason',n.reason):''}${detailItem('Collected at','Sep 22, 2026, 10:40 KST · Sample')}</dl><div class="dialog-gpus">${n.gpus.map(g=>`<div class="dialog-gpu ${g.util===null?'gpu-offline':''}"><strong>GPU ${g.index}</strong>${g.util===null?'No metrics':g.allocated?'Allocated':'Idle'}<span>Compute ${percent(g.util)}</span><span>${g.memoryUsed===null?'—':g.memoryUsed+' / '+g.memory+' GB'}</span><span>${g.temp===null?'—':g.temp+' °C'}</span></div>`).join('')}</div>${assigned.length?`<p class="dialog-jobs" style="margin-top:16px">Running jobs: ${assigned.map(j=>`${j.id} · ${j.name}`).join('<br>')}</p>`:''}`,'GPU NODE · SAMPLE DATA');}
-function showJob(id){const j=jobs.find(j=>j.id===id);if(!j)return;openDialog(`<h2 id="dialog-title">${esc(j.name)}</h2><p class="dialog-subtitle">Job ${j.id} · ${esc(displayUserName(j.user))}</p><dl class="detail-grid">${pendingReasonDetail(j)}${detailItem('State',j.state)}${detailItem('Partition',j.partition)}${detailItem(j.state==='RUNNING'?'Allocated GPUs':'Requested GPUs',`${j.gpus}`)}${detailItem(j.state==='RUNNING'?'Elapsed':'Time pending',j.elapsed)}${j.state==='RUNNING'?detailItem('Assigned node',displayNodeList(j.target)):''}${detailItem(j.state==='RUNNING'?'GPU indices':'Assigned node',j.state==='RUNNING'?j.indices.join(', '):'Not yet allocated')}</dl>`,'SLURM JOB · SAMPLE DATA');}
+function showNode(id){const n=nodes.find(n=>n.id===id);if(!n)return;const assigned=jobs.filter(j=>j.target===id);openDialog(`<h2 id="dialog-title" translate="no">${esc(displayNodeName(n.id))}</h2><p class="dialog-subtitle">${partitionMeta[n.partition].model} × ${n.total} · ${n.partition}</p><dl class="detail-grid">${detailItem('Slurm state',n.state)}${detailItem('Allocated GPUs',`${n.allocated} / ${n.total}`)}${detailItem('Allocated CPUs',`${n.cpuAllocated} / ${n.cpu}`)}${n.reason?detailItem('Reason',n.reason):''}${detailItem('Collected at','Sep 22, 2026, 10:40 KST · Sample')}</dl><div class="dialog-gpus">${n.gpus.map(g=>`<div class="dialog-gpu ${g.util===null?'gpu-offline':''}"><strong>GPU ${g.index}</strong>${g.util===null?'No metrics':g.allocated?'Allocated':'Idle'}<span>Compute ${percent(g.util)}</span><span>${g.memoryUsed===null?'—':g.memoryUsed+' / '+g.memory+' GB'}</span><span>${g.temp===null?'—':g.temp+' °C'}</span></div>`).join('')}</div>${assigned.length?`<p class="dialog-jobs" style="margin-top:16px">Running jobs: ${assigned.map(j=>`${j.id} · ${j.name}`).join('<br>')}</p>`:''}`,'GPU NODE · SAMPLE DATA');}
+function showJob(id){const j=jobs.find(j=>j.id===id);if(!j)return;openDialog(`<h2 id="dialog-title" translate="no">${esc(j.name)}</h2><p class="dialog-subtitle" translate="no">Job ${j.id} · ${esc(displayUserName(j.user))}</p><dl class="detail-grid">${pendingReasonDetail(j)}${detailItem('State',j.state)}${detailItem('Partition',j.partition)}${detailItem(j.state==='RUNNING'?'Allocated GPUs':'Requested GPUs',`${j.gpus}`)}${detailItem(j.state==='RUNNING'?'Elapsed':'Time pending',j.elapsed)}${j.state==='RUNNING'?detailItem('Assigned node',displayNodeList(j.target)):''}${detailItem(j.state==='RUNNING'?'GPU indices':'Assigned node',j.state==='RUNNING'?j.indices.join(', '):'Not yet allocated')}</dl>`,'SLURM JOB · SAMPLE DATA');}
 function showDataInfo(){openDialog('<h2 id="dialog-title">Sample data</h2><p class="dialog-subtitle">This view uses a sample cluster snapshot.</p><div class="dialog-copy"><p>Node reports use <code>POST /api/report/node</code> and Slurm reports use <code>POST /api/report/slurm</code>.</p><p>The live dashboard displays reports received from the configured collectors. Sample data is provided separately for previewing the interface.</p><p>All nodes, job names, users, and metrics in this sample are fictional.</p></div>','DATA SOURCE');}
 document.querySelectorAll('[data-job-sort]').forEach(button => button.addEventListener('click', () => setJobSort(button.dataset.jobSort)));
 $('#show-groups')?.addEventListener('click',showGroups);

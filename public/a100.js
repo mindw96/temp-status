@@ -5,14 +5,6 @@
   const STORAGE_STALE_MS = 600_000;
   const COOLDOWN_MS = 5_000;
   const MAX_BACKOFF_MS = 300_000;
-  const names = Object.freeze({
-    mindw:'민동욱',kangjh:'강전휘',kimjh:'김지호',parkyr:'박양렬',parksh:'박수현',
-    kimmj:'김민재',leekh:'이건희',leesh:'이승호',choihj:'최형준',chunmei:'메이',
-    zuchi:'주치',leejg:'이준규',ahnjm:'안정민',seois:'서인석',kimgy:'김관엽',
-    kimhj:'김현주',kimyh:'김유현',leejy:'이지영',yangdj:'양동준',janghj:'장현준',
-    chasj:'차상진',choihb:'최한백',kangmk:'강민규',ryujh:'류정환',phdkimjh:'김정환',
-    leeki:'이건일',anu:'아누',kimhy:'김하영'
-  });
   const errors = Object.freeze({
     jobs_unavailable:'The job list could not be updated.',
     pods_unavailable:'Pod status could not be updated.',
@@ -34,7 +26,10 @@
   const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
   const numberFormat = new Intl.NumberFormat('en-US', {maximumFractionDigits:1});
   const numericText = value => number(value) === null ? '—' : numberFormat.format(value);
-  const ownerName = owner => Object.hasOwn(names, owner) ? `${names[owner]}(${owner})` : owner || 'User unavailable';
+  const ownerName = owner => displayUserName(owner) || 'User unavailable';
+  const clockOptions = {timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false};
+  const kstTime = new Intl.DateTimeFormat('en-GB', clockOptions);
+  const kstClock = new Intl.DateTimeFormat('en-GB', {...clockOptions,day:'2-digit',month:'short'});
   const dateValue = value => typeof value === 'string' ? Date.parse(value) : typeof value === 'number' && Number.isFinite(value) ? value : NaN;
   const state = {snapshot:null, loading:false, error:'', failures:0, lastAttempt:0, offset:0, owner:'', search:'', dialogId:null};
   let pollTimer, cooldownTimer, freshnessTimer, previousFreshness = '', nextPollAt = 0;
@@ -52,13 +47,24 @@
   function timestamp(at, includeDate = true) {
     const value = dateValue(at);
     if (!Number.isFinite(value)) return 'Not reported';
-    return new Intl.DateTimeFormat('en-GB', {timeZone:'Asia/Seoul', ...(includeDate ? {day:'2-digit',month:'short'} : {}), hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(value) + ' KST';
+    return (includeDate ? kstClock : kstTime).format(value) + ' KST';
   }
-  function duration(job) {
+  function jobTime(job) {
     const start = dateValue(job.started_at);
-    const end = now();
-    if (!Number.isFinite(start) || !Number.isFinite(end)) return 'Runtime unavailable';
-    const minutes = Math.max(0, Math.floor((end - start) / 60_000));
+    if (Number.isFinite(start)) {
+      const end = jobsFresh() ? now() : dateValue(report()?.jobs_collected_at);
+      if (Number.isFinite(end) && end >= start) return ['Runtime', duration(Math.floor((end - start) / 60_000))];
+    }
+    // Kweb rounds Pod age down to whole hours after one day. It is not Job runtime.
+    const ages = (job.pods || []).map(pod => pod.age_minutes);
+    if (ages.length && ages.every(age => Number.isInteger(age) && age >= 0)) {
+      const minutes = Math.max(...ages);
+      return [ages.length === 1 ? 'Pod age' : 'Oldest Pod age', minutes < 1440 ? duration(minutes)
+        : `${Math.floor(minutes / 1440)}d ${Math.floor(minutes / 60) % 24}h`];
+    }
+    return ['Runtime', 'unavailable'];
+  }
+  function duration(minutes) {
     if (minutes < 1) return '< 1m';
     return `${minutes >= 1440 ? `${Math.floor(minutes / 1440)}d ` : ''}${minutes >= 60 ? `${Math.floor(minutes / 60) % 24}h ` : ''}${minutes % 60}m`;
   }
@@ -119,8 +125,8 @@
     const empty = !data && !state.error && !!state.snapshot;
     status.dataset.state = state.error ? 'error' : data ? 'report' : empty ? 'empty' : 'loading';
     if (state.error) messages.push(state.error + (data ? ' Showing the last received report.' : ' Live data is unavailable.'));
-    if (!data && !state.error) messages.push(empty ? 'No current report · Available during rental periods' : 'Checking for an A100 report…');
-    if (reportStale()) messages.push('The A100 report is stale. Current GPU activity is unavailable.');
+    if (!data && !state.error) messages.push(empty ? 'No current report · Available during rental periods' : 'Checking for an AIGS report…');
+    if (reportStale()) messages.push('The AIGS report is stale. Current GPU activity is unavailable.');
     if (data && !jobsFresh() && !reportStale()) messages.push('Job status is stale or unavailable. Listed jobs may have changed.');
     for (const code of new Set(data?.errors || [])) {
       // Quota and storage errors already appear next to their unavailable values.
@@ -134,11 +140,18 @@
     else stamp.textContent = state.error ? 'Check failed' : 'Checking…';
     stamp.title = data ? `Collected at ${timestamp(data.collected_at)} · received at ${timestamp(state.snapshot.received_at)}` : state.error || message;
   }
+  let ownerOptions = '';
   function renderOwners() {
     const users = [...new Set(allJobs().map(job => job.owner).filter(Boolean))];
     if (state.owner && !users.includes(state.owner)) users.push(state.owner);
     users.sort((a,b) => ownerName(a).localeCompare(ownerName(b),'ko'));
-    $('#a100-owner').innerHTML = '<option value="">All users</option>' + users.map(user => `<option value="${esc(user)}"${state.owner === user ? ' selected' : ''}>${esc(ownerName(user))}</option>`).join('');
+    const select = $('#a100-owner');
+    const html = '<option value="">All users</option>' + users.map(user => `<option translate="no" value="${esc(user)}">${esc(ownerName(user))}</option>`).join('');
+    if (html !== ownerOptions) {
+      select.innerHTML = html;
+      ownerOptions = html;
+    }
+    if (select.value !== state.owner) select.value = state.owner;
   }
   function matches(job) {
     return (!state.owner || state.owner === job.owner) && (!state.search || [job.name,job.owner,ownerName(job.owner),job.status].some(value => String(value || '').toLocaleLowerCase().includes(state.search)));
@@ -149,19 +162,23 @@
     const memoryValid = usable && number(gpu.memory_used_mib) !== null && number(gpu.memory_total_mib) !== null && gpu.memory_total_mib > 0 && gpu.memory_used_mib <= gpu.memory_total_mib;
     const memoryPercent = memoryValid ? gpu.memory_used_mib / gpu.memory_total_mib * 100 : null;
     const model = typeof gpu.name === 'string' ? gpu.name.replace(/\b(?:NVIDIA|NVL|Blackwell)\b/gi,'').trim() : '';
-    const label = [count > 1 ? `GPU ${index + 1} of ${count}` : '',model].filter(Boolean).join(' · ');
+    const ordinal = count > 1 ? `GPU ${index + 1} of ${count}` : '';
+    const label = [ordinal,model].filter(Boolean).join(' · ');
+    const meterName = `${job.name} ${ordinal || 'GPU'}`;
     const unavailable = !usable ? 'GPU measurement is stale or unavailable.' : util === null || !memoryValid ? 'Some GPU measurements are unavailable.' : '';
-    return `<div class="a100-gpu">${label ? `<p class="a100-gpu-label">${esc(label)}</p>` : ''}<div class="a100-gpu-metrics"><span>UTIL</span>${meter(`${job.name} GPU utilization`,util)}<span class="a100-metric-value">${percentage(util)}</span><span>VRAM</span>${meter(`${job.name} GPU memory usage`,memoryPercent)}<span class="a100-metric-value">${percentage(memoryPercent)}</span><span class="a100-memory">${memoryValid ? `(${numericText(gpu.memory_used_mib / 1024)} / ${numericText(gpu.memory_total_mib / 1024)} GiB)` : 'Memory unavailable'}</span></div>${unavailable ? `<p class="a100-metrics-note a100-warning">${esc(unavailable)}</p>` : ''}</div>`;
+    return `<div class="a100-gpu">${label ? `<p class="a100-gpu-label">${esc(label)}</p>` : ''}<div class="a100-gpu-metrics"><span translate="no">UTIL</span>${meter(`${meterName} utilization`,util)}<span class="a100-metric-value">${percentage(util)}</span><span translate="no">VRAM</span>${meter(`${meterName} memory usage`,memoryPercent)}<span class="a100-metric-value">${percentage(memoryPercent)}</span><span class="a100-memory">${memoryValid ? `(${numericText(gpu.memory_used_mib / 1024)} / ${numericText(gpu.memory_total_mib / 1024)} GiB)` : 'Memory unavailable'}</span></div>${unavailable ? `<p class="a100-metrics-note a100-warning">${esc(unavailable)}</p>` : ''}</div>`;
   }
   function jobMarkup(job) {
     const gpus = Array.isArray(job.gpus) ? job.gpus : [];
+    const [label, time] = jobTime(job);
+    const timeText = label === 'Runtime' && time !== 'unavailable' ? time : `${label} ${time}`;
     const gpuRequest = number(job.requested_gpus);
     const noMetrics = gpuRequest === 0 ? 'No GPUs requested.' : 'GPU activity is unavailable.';
     const restarts = (job.pods || []).reduce((sum,pod) => sum + (number(pod.restarts) ?? 0),0);
     const partial = gpuRequest !== null && gpuRequest > gpus.length && gpus.length > 0;
     const measurementTimes = job.metrics_error ? gpus.map(gpu => dateValue(gpu.collected_at)).filter(Number.isFinite) : [];
     const lastMeasurement = measurementTimes.length ? timestamp(Math.min(...measurementTimes),false) : 'unknown time';
-    return `<article class="a100-job-card"><div class="a100-job-top"><span class="a100-job-owner" title="${esc(ownerName(job.owner))}">${esc(ownerName(job.owner))}</span></div><button type="button" class="a100-job-name" data-a100-job="${esc(job.id)}" aria-label="${esc(job.name)}, job details">${esc(job.name || 'Unnamed job')}</button><div class="a100-job-meta"><span>${gpuRequest === null ? 'GPU request unavailable' : `${esc(unitCount(gpuRequest,'GPU'))} requested`}</span><span>${esc(duration(job))}</span></div>${job.reason ? `<p class="a100-job-reason a100-warning">${esc(reasons.get(job.reason) || job.reason)}</p>` : ''}<div class="a100-gpu-list">${gpus.length ? gpus.map((gpu,index) => gpuMarkup(gpu,index,gpus.length,job)).join('') : `<p class="a100-metrics-note">${esc(noMetrics)}</p>`}</div>${partial ? `<p class="a100-metrics-note a100-warning">Measurements received for ${gpus.length} of ${numericText(gpuRequest)} requested GPUs.</p>` : ''}${job.metrics_error && gpus.length ? `<p class="a100-metrics-note a100-warning">Last measurement: ${esc(lastMeasurement)}. The latest collection was incomplete.</p>` : ''}${restarts ? `<p class="a100-metrics-note">${restarts} container ${restarts === 1 ? 'restart' : 'restarts'}</p>` : ''}</article>`;
+    return `<article class="a100-job-card"><div class="a100-job-top"><span class="a100-job-owner" translate="no" title="${esc(ownerName(job.owner))}">${esc(ownerName(job.owner))}</span></div><button type="button" class="a100-job-name" translate="no" data-a100-job="${esc(job.id)}" aria-label="${esc(job.name)}, job details">${esc(job.name || 'Unnamed job')}</button><div class="a100-job-meta"><span>${gpuRequest === null ? 'GPU request unavailable' : `${esc(unitCount(gpuRequest,'GPU'))} requested`}</span><span>${esc(timeText)}</span></div>${job.reason ? `<p class="a100-job-reason a100-warning">${esc(reasons.get(job.reason) || job.reason)}</p>` : ''}<div class="a100-gpu-list">${gpus.length ? gpus.map((gpu,index) => gpuMarkup(gpu,index,gpus.length,job)).join('') : `<p class="a100-metrics-note">${esc(noMetrics)}</p>`}</div>${partial ? `<p class="a100-metrics-note a100-warning">Measurements received for ${gpus.length} of ${numericText(gpuRequest)} requested GPUs.</p>` : ''}${job.metrics_error && gpus.length ? `<p class="a100-metrics-note a100-warning">Last measurement: ${esc(lastMeasurement)}. The latest collection was incomplete.</p>` : ''}${restarts ? `<p class="a100-metrics-note">${restarts} container ${restarts === 1 ? 'restart' : 'restarts'}</p>` : ''}</article>`;
   }
   function renderJobs() {
     const section = $('.a100-jobs');
@@ -190,7 +207,7 @@
       return;
     }
     const pods = Array.isArray(job.pods) ? job.pods : [];
-    $('#a100-dialog-content').innerHTML = `<h2 id="a100-dialog-title">${esc(job.name || 'Unnamed job')}</h2><p class="dialog-subtitle">${esc(ownerName(job.owner))} · ${esc(job.status)}</p><dl class="detail-grid">${detail('Requested GPUs',numericText(job.requested_gpus))}${detail('Requested CPU',number(job.cpu_requested) === null ? 'Not reported' : `${numericText(job.cpu_requested)} cores`)}${detail('Requested RAM',number(job.ram_requested_bytes) === null ? 'Not reported' : byteText(job.ram_requested_bytes))}${detail('Runtime',duration(job))}${detail('Created',timestamp(job.created_at))}${detail('Started',timestamp(job.started_at))}${detail('Node',job.node || 'Not assigned')}${job.reason ? detail('Reason',job.reason) : ''}</dl>${!jobsFresh() ? '<p class="dialog-note">Job status is stale or unavailable. These are the last reported details.</p>' : ''}<div class="a100-dialog-pods">${pods.length ? pods.map(pod => `<div class="a100-dialog-pod">${esc(pod.name)}<span>${esc(pod.phase || 'Unknown')} · ${number(pod.restarts) === null ? 'Restarts not reported' : `${numericText(pod.restarts)} restarts`}</span></div>`).join('') : '<p>No Pods reported for this job yet.</p>'}</div>`;
+    $('#a100-dialog-content').innerHTML = `<h2 id="a100-dialog-title" translate="no">${esc(job.name || 'Unnamed job')}</h2><p class="dialog-subtitle"><span translate="no">${esc(ownerName(job.owner))}</span> · ${esc(job.status)}</p><dl class="detail-grid">${detail('Requested GPUs',numericText(job.requested_gpus))}${detail('Requested CPU',number(job.cpu_requested) === null ? 'Not reported' : `${numericText(job.cpu_requested)} cores`)}${detail('Requested RAM',number(job.ram_requested_bytes) === null ? 'Not reported' : byteText(job.ram_requested_bytes))}${detail(...jobTime(job))}${detail('Created',timestamp(job.created_at))}${detail('Started',timestamp(job.started_at))}${detail('Node',job.node || 'Not assigned')}${job.reason ? detail('Reason',job.reason) : ''}</dl>${!jobsFresh() ? '<p class="dialog-note">Job status is stale or unavailable. These are the last reported details.</p>' : ''}<div class="a100-dialog-pods">${pods.length ? pods.map(pod => `<div class="a100-dialog-pod" translate="no">${esc(pod.name)}<span translate="yes">${esc(pod.phase || 'Unknown')} · ${number(pod.restarts) === null ? 'Restarts not reported' : `${numericText(pod.restarts)} restarts`}</span></div>`).join('') : '<p>No Pods reported for this job yet.</p>'}</div>`;
   }
   function render() {
     renderConnection();
