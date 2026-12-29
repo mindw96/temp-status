@@ -248,13 +248,17 @@ try {
   assert.ok(freshNode.receivedAt >= previousReceivedAt);
   assert.ok(freshSnapshot.serverTime >= freshNode.receivedAt);
   // A rental can only publish its own cloud report, never a lab node or Slurm.
-  for (const name of ['BARO4', 'BARO2']) {
-    const auth = createHmac('sha256', token).update('cloud-gpu:' + name + ':20261229').digest('hex');
-    const scoped = (kind, body, claim = name) => raw(base, '/api/report/' + kind, {
-      method: 'POST', headers: {'X-Status-Token': auth, 'X-Status-Node': claim}, body: JSON.stringify(body)
+  for (const [name, lease] of [['BARO4', '20261229-r2'], ['BARO2', '20261229']]) {
+    const tokenFor = id => createHmac('sha256', token).update(`cloud-gpu:${name}:${id}`).digest('hex');
+    const auth = tokenFor(lease);
+    const scoped = (kind, body, claim = name, key = auth) => raw(base, '/api/report/' + kind, {
+      method: 'POST', headers: {'X-Status-Token': key, 'X-Status-Node': claim}, body: JSON.stringify(body)
     });
     const report = {...cloud, server: {name}};
     assert.equal((await scoped('cloud-gpu', report)).status, 200);
+    if (name === 'BARO4') {
+      assert.equal((await scoped('cloud-gpu', report, name, tokenFor('20261229'))).status, 401);
+    }
     assert.equal((await scoped('cloud-gpu', cloud)).status, 403);
     assert.equal((await scoped('cloud-gpu', report, name === 'BARO4' ? 'BARO2' : 'BARO4')).status, 401);
     assert.equal((await scoped('node', node)).status, 401);

@@ -98,7 +98,7 @@ function storageFailure(error) {
 }
 async function authorized(request,expected){if(!expected)return false;const actual=request.headers.get('X-Status-Token')||'';if(!actual||actual.length>1024)return false;const a=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(actual))),b=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(expected)));let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;}
 // Per-rental tokens authorize one cloud identity only. Change the lease ID on renewal.
-const baroLeases = new Map([['BARO4', '20261229'], ['BARO2', '20261229']]);
+const baroLeases = new Map([['BARO4', '20261229-r2'], ['BARO2', '20261229']]);
 async function rentalToken(secret, name) {
   if (!secret || !baroLeases.has(name)) return null;
   const encoder = new TextEncoder();
