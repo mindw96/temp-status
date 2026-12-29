@@ -612,6 +612,8 @@ assert.deepEqual([...rentalGrid().matchAll(/data-node="([^"]+)"/g)].map(m => m[1
   ['devbox','server2','ubuntu','server4','BARO4','BARO2']);
 const cloudCards = rentalGrid().slice(rentalGrid().indexOf('cloud-node'));
 assert.equal((cloudCards.match(/data-gpu-server=/g) || []).length, 6);
+assert.deepEqual([...cloudCards.matchAll(/class="node-name" translate="no">([^<]+)/g)].map(m => m[1]), ['BARO 4', 'BARO 2']);
+assert.match(rentals.evaluate("nodeDetailMarkup('BARO4')"), /id="dialog-title" translate="no">BARO 4</);
 assert.match(cloudCards, /RTX PRO 6000 × 4/);
 assert.match(cloudCards, /1 \/ 4 GPUs with observed processes/);
 assert.match(cloudCards, /0 \/ 2 GPUs with observed processes/);

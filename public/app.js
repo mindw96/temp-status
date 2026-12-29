@@ -7,10 +7,11 @@ const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 function mountIcons(root=document){root.querySelectorAll('[data-icon]:not(.t-icon)').forEach(el=>el.innerHTML=icon(el.dataset.icon));}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Display aliases only: collection identifiers and Slurm node keys stay unchanged.
-const nodeDisplayNames=Object.freeze({devbox:'Server1',server2:'Server2',ubuntu:'Server3',server4:'Server4'});
+const localNodeNames={devbox:'Server1',server2:'Server2',ubuntu:'Server3',server4:'Server4'};
+const nodeDisplayNames=Object.freeze({...localNodeNames,BARO4:'BARO 4',BARO2:'BARO 2'});
 const nodeAddresses=Object.freeze({devbox:'10.0.12.120',server2:'10.0.12.121',ubuntu:'10.0.12.123',server4:'10.0.12.163'});
 const nodeAddressMarkup=id=>Object.hasOwn(nodeAddresses,id)?`<div class="node-address">${esc(nodeAddresses[id])}</div>`:'';
-const nodeDisplayOrder=Object.keys(nodeDisplayNames);
+const nodeDisplayOrder=Object.keys(localNodeNames);
 const nodeOrder=id=>{const index=nodeDisplayOrder.indexOf(id);return index<0?nodeDisplayOrder.length:index;};
 const displayNodeName=name=>Object.hasOwn(nodeDisplayNames,name)?nodeDisplayNames[name]:name;
 const displayNodeList=value=>String(value).replace(/(^|[,\s])([A-Za-z0-9_.-]+)(?=$|[,\s])/g,(_,separator,name)=>separator+displayNodeName(name));
