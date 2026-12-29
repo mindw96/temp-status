@@ -45,6 +45,12 @@
 @media (min-width: 1024px) {
   #nodes .live-node { --inset: clamp(10px, 1vw, 18px) }
   .live-node :is(.node-summary,.gpu-jobs-summary) { padding-inline: var(--inset) }
+  #nodes .cloud-node {
+    grid-column: span 2;
+    .gpu-jobs-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+    .gpu-jobs-caption { grid-column: 1/-1; margin-bottom: 0 }
+    .gpu-job-row.gpu-block { margin-top: 0 }
+  }
 }
 @media (min-width: 1024px) and (max-width: 1279px) {
   #overview .page-heading { gap: 8px }

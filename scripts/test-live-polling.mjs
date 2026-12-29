@@ -592,6 +592,46 @@ const cloudStatus = JSON.parse(statusClient.evaluate('JSON.stringify(nodeStatus(
 assert.equal(cloudStatus.connection, 'On');
 assert.equal(cloudStatus.slurm, 'N/A');
 
+// Standalone rentals belong below the local nodes. Count devices with processes,
+// even when several processes share one device, without implying a Slurm grant.
+const rentals = browser({hidden: true});
+const locals = rentals.snapshot();
+const receivedAt = locals.slurm.receivedAt;
+for (const server_name of ['server4', 'ubuntu', 'server2']) locals.nodes.push({receivedAt, data: {server_name, gpus: []}});
+const clouds = [2, 4].map(count => ({receivedAt, data: {
+  server_name: 'BARO' + count, source_type: 'cloud', cpu_percent: 12, ram_percent: 23,
+  gpus: Array.from({length:count}, (_, id) => ({id, gpu_name: 'NVIDIA RTX PRO 6000 Blackwell Server Edition',
+    gpu_utilization: 0, vram_total_mb: 97887, vram_total_used_mb: 2, processes: []}))
+}}));
+clouds[1].data.gpus[0].processes = [21, 22].map(pid => ({pid, username:'mindw', slurm_job_id:'1'}));
+rentals.responses.push({status:200, body:{...locals, nodes:[...clouds, ...locals.nodes]}});
+await rentals.visibility(false);
+const rentalGrid = () => rentals.element('#node-grid').innerHTML;
+assert.equal(rentals.element('#classic-node-count').textContent, '4 local · 2 cloud');
+assert.deepEqual([...rentalGrid().matchAll(/data-node="([^"]+)"/g)].map(m => m[1]),
+  ['devbox','server2','ubuntu','server4','BARO4','BARO2']);
+const cloudCards = rentalGrid().slice(rentalGrid().indexOf('cloud-node'));
+assert.equal((cloudCards.match(/data-gpu-server=/g) || []).length, 6);
+assert.match(cloudCards, /RTX PRO 6000 × 4/);
+assert.match(cloudCards, /1 \/ 4 GPUs with observed processes/);
+assert.match(cloudCards, /0 \/ 2 GPUs with observed processes/);
+assert.match(cloudCards, /민동욱\(mindw\).*2 processes/);
+assert.match(cloudCards, /class="gpu-job-status idle-note">No processes/);
+assert.doesNotMatch(cloudCards, /data-job=|data-allocation=|[Uu]nallocated|Allocation unavailable|gpu-pool-badge/);
+assert.equal(rentals.evaluate("nodes.filter(n => n.isCloud).every(n => !n.allocated && !slurmCapacity(n))"), true);
+assert.doesNotMatch(rentals.element('#job-server-filter').innerHTML, /BARO/);
+assert.equal(rentals.evaluate("ruleServers.some(([node]) => node.startsWith('BARO'))"), false);
+rentals.evaluate("liveState.snapshot.nodes[1].receivedAt -= FRESHNESS_MS; normalizeSnapshot(liveState.snapshot); renderNodes()");
+assert.equal(rentalGrid().match(/is-offline/g)?.length, 4);
+assert.doesNotMatch(rentalGrid(), /민동욱|1 \/ 4 GPUs with observed processes/);
+
+// A rental absent after restart must not hold back fresh reports from the lab.
+rentals.responses.push({status:200, body:locals});
+await rentals.advance(15000);
+assert.equal(rentals.state().error, null);
+assert.equal(rentals.element('#classic-node-count').textContent, '4 local');
+assert.doesNotMatch(rentalGrid(), /BARO|cloud-node/);
+
 // A stopped reporter must not leave its last process owner on an apparently
 // usable GPU. Keep the device inventory and independent Slurm queue intact.
 const offlineGpus = browser();

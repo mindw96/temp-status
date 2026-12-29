@@ -3,8 +3,7 @@ import {normalizeFunJobs, funJobsSnapshot} from './fun-jobs.js';
 import {normalizeSbatchRankings, sbatchRankingsSnapshot} from './sbatch-rankings.js';
 import {ASSETS, assetPath, assetCacheControl} from './static-assets.mjs';
 const MAX_BODY=8*1024*1024;
-// The Baro rental has ended. Ignore retained reports and refuse further updates
-// for its canonical identity while keeping other cloud collectors supported.
+// Never revive the retired first rental with a new collector.
 const RETIRED_NODE_IDS = new Set(['baro-1']);
 const isRetiredNode = name => typeof name === 'string' && RETIRED_NODE_IDS.has(name.trim());
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -98,6 +97,15 @@ function storageFailure(error) {
   return json({error: 'storage_unavailable'}, 503);
 }
 async function authorized(request,expected){if(!expected)return false;const actual=request.headers.get('X-Status-Token')||'';if(!actual||actual.length>1024)return false;const a=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(actual))),b=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(expected)));let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;}
+// Per-rental tokens authorize one cloud identity only. Change the lease ID on renewal.
+const baroLeases = new Map([['BARO4', '20261229'], ['BARO2', '20261229']]);
+async function rentalToken(secret, name) {
+  if (!secret || !baroLeases.has(name)) return null;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(`cloud-gpu:${name}:${baroLeases.get(name)}`));
+  return Array.from(new Uint8Array(signature), b => b.toString(16).padStart(2,'0')).join('');
+}
 const a100ReportingEnabled=env=>typeof env.A100_REPORT_TOKEN==='string'&&Boolean(env.A100_REPORT_TOKEN.trim())&&env.A100_REPORT_TOKEN.length<=1024&&env.A100_REPORT_TOKEN!==env.STATUS_REPORT_TOKEN;
 function validateNode(payload) {
   if (typeof payload.server_name !== 'string' || !payload.server_name.trim() || payload.server_name.length > 128
@@ -226,9 +234,13 @@ const now=Date.now();
 try{await env.DB.prepare('INSERT INTO reports (key,payload,received_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload,received_at=excluded.received_at').bind(A100_KEY,JSON.stringify(payload),now).run();return json({ok:true,received_at:new Date(now).toISOString()});}catch(error){return storageFailure(error);}}
 if(route==='/api/report/node'||route==='/api/report/slurm'||route==='/api/report/cloud-gpu'){
 if(request.method!=='POST')return json({error:'method_not_allowed'},405);
-if(!await authorized(request,env.STATUS_REPORT_TOKEN))return json({error:'unauthorized'},401);
+const rental = request.headers.get('X-Status-Node');
+const expected = rental === null ? env.STATUS_REPORT_TOKEN
+  : route === '/api/report/cloud-gpu' ? await rentalToken(env.STATUS_REPORT_TOKEN, rental) : null;
+if (!await authorized(request, expected)) return json({error:'unauthorized'},401);
 if(!env.DB)return json({error:'storage_unavailable'},503);
 let payload;const type=route.endsWith('/slurm')?'slurm':'node';try{const raw=await bodyJSON(request);payload=route.endsWith('/cloud-gpu')?validateCloudNode(raw):validate(raw,type);}catch(error){return json({error:error instanceof RangeError?'payload_too_large':'invalid_payload',message:error.message},error instanceof RangeError?413:400);}
+if (rental !== null && payload.server_name !== rental) return json({error:'node_mismatch'},403);
 if(type==='node'&&isRetiredNode(payload.server_name))return json({error:'node_retired'},410);
 const serialized=JSON.stringify(payload);if(new TextEncoder().encode(serialized).length>1800000)return json({error:'normalized_payload_too_large'},413);
 const now=Date.now(),key=type==='node'?`node:${payload.server_name}`:'slurm';

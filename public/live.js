@@ -97,10 +97,11 @@ function normalizeSnapshot(snapshot) {
       const observedJobRecords = isCloud || !processes.length ? [] : resolveGpuJobs(processes, gpuJobs);
       const allocationRecords = isCloud || duplicateMapping || !showReading || !gpuJobs.length ? [] : resolveAllocatedGpuJobs(id, g.slurm_gres_index, gpuJobs);
       const jobRecords = allocationRecords.length ? allocationRecords : observedJobRecords;
-      return {index: g.id, uuid: g.uuid, model: g.gpu_name || 'Unknown model', util: showReading && !g.collection_error && util !== null && util >= 0 && util <= 100 ? util : null, memory: memory !== null && memory > 0 ? memory / 1024 : null, memoryUsed: memoryUsed !== null && memoryUsed >= 0 && (memory === null || memoryUsed <= memory) ? memoryUsed / 1024 : null, temp: null, allocated: isCloud ? processes.length > 0 : allocationRecords.length > 0, occupied: allocationRecords.length > 0 || processes.length > 0, gresIndex: g.slurm_gres_index, processes, error: g.collection_error, jobRecords, observedJobRecords, allocationRecords};
+      return {index: g.id, uuid: g.uuid, model: g.gpu_name || 'Unknown model', util: showReading && !g.collection_error && util !== null && util >= 0 && util <= 100 ? util : null, memory: memory !== null && memory > 0 ? memory / 1024 : null, memoryUsed: memoryUsed !== null && memoryUsed >= 0 && (memory === null || memoryUsed <= memory) ? memoryUsed / 1024 : null, temp: null, allocated: allocationRecords.length > 0, occupied: allocationRecords.length > 0 || processes.length > 0, gresIndex: g.slurm_gres_index, processes, error: g.collection_error, jobRecords, observedJobRecords, allocationRecords};
     });
     return {id, isCloud, hasUnknownGpuAllocation, total: gpus.length, allocated: gpus.filter(g => g.allocated).length, state: isCloud ? 'CLOUD' : s?.state?.toUpperCase() || 'UNKNOWN', gpus, cpu: isCloud ? validNumber(raw.cpu_count) : s?.cpus ?? null, cpuAllocated: s?.alloc_cpus ?? null, slurmResources: slurmResources(s), receivedAt: report?.receivedAt, stale, raw, partitions: [], slurmFresh: isCloud ? null : slurmFresh};
-  }).sort((a, b) => nodeOrder(a.id) - nodeOrder(b.id));
+  }).sort((a, b) => Number(a.isCloud) - Number(b.isCloud)
+    || (a.isCloud ? b.total - a.total : nodeOrder(a.id) - nodeOrder(b.id)));
 }
 function loadingNodes() {
   // Reserve the normal four server cards. Placeholders are decorative only.
@@ -321,12 +322,16 @@ function isUnallocated(n, g) {
 function gpuJobsMarkup(n, g, compactCard = false) {
   const index = compactCard ? `<span class="gpu-job-index gpu-id">GPU ${esc(g.index)}</span>` : '';
   const empty = (message, idle = false) => compactCard
-    ? `<div class="gpu-job-unlinked gpu-job-vacant" title="${esc(message)}"><span class="gpu-card-header">${idle ? '' : `<span class="gpu-job-status${message === 'Unallocated' ? ' idle-note' : ''}">${message === 'Offline' ? icon('offline') : ''}${esc(message)}</span>`}${index}</span><span class="gpu-job-name gpu-job-placeholder" aria-hidden="true">&nbsp;</span>${idle ? `<span class="sr-only">${esc(message)}</span>` : ''}</div>`
+    ? `<div class="gpu-job-unlinked gpu-job-vacant" title="${esc(message)}"><span class="gpu-card-header">${idle ? '' : `<span class="gpu-job-status${message === 'Unallocated' || message === 'No processes' ? ' idle-note' : ''}">${message === 'Offline' ? icon('offline') : ''}${esc(message)}</span>`}${index}</span><span class="gpu-job-name gpu-job-placeholder" aria-hidden="true">&nbsp;</span>${idle ? `<span class="sr-only">${esc(message)}</span>` : ''}</div>`
     : `<span class="gpu-job-empty">${esc(message)}</span>`;
   if (nodeStatus(n).connection === 'Off') return empty(compactCard ? 'Offline' : 'Server Off · GPU unavailable');
   if (n.stale && !lastKnown(n.receivedAt)) return empty('GPU data stale');
   if (g.error && !g.allocationRecords?.length) return empty('GPU report unavailable');
-  if (n.isCloud) return !g.processes.length ? empty(n.stale ? 'No process in last report' : 'No process observed', !n.stale) : `${compactCard ? `<div class="gpu-card-header">${index}</div>` : ''}${cloudProcessesMarkup(n, g)}`;
+  if (n.isCloud) {
+    if (!g.processes.length) return empty(n.stale ? 'No process in last report' : 'No processes');
+    const owners = cloudProcessesMarkup(g);
+    return compactCard ? `<div class="gpu-job-unlinked"><div class="gpu-card-header">${index}</div><div class="gpu-owners">${owners}</div></div>` : owners;
+  }
   // shortcut: use the current Server4 display slots, update when the project assignment changes.
   const ndmiSlot = isNdmiSlot(n, g);
   if (!g.jobRecords.length) {
@@ -356,8 +361,7 @@ function gpuJobsMarkup(n, g, compactCard = false) {
   if (!compactCard || g.jobRecords.length < 2) return entries;
   return entries + `<button class="gpu-more" data-node="${esc(n.id)}" data-detail-gpu="${esc(g.index)}" aria-haspopup="dialog" aria-label="View all tasks on ${esc(displayNodeName(n.id))} GPU ${esc(g.index)}">+${g.jobRecords.length - 1} more</button>`;
 }
-function cloudProcessesMarkup(n, g) {
-  if (!g.processes.length) return `<span class="gpu-job-empty">${n.stale ? 'No process in last report' : 'No process observed'}</span>`;
+function cloudProcessesMarkup(g) {
   const users = new Map();
   for (const process of g.processes) {
     const user = typeof process.username === 'string' && process.username.trim() ? process.username : null;
@@ -371,11 +375,14 @@ function cloudProcessesMarkup(n, g) {
   }
   return [...users].map(([user, group]) => `<div class="gpu-process-user"><span class="gpu-process-name" title="${esc(user ? displayUserName(user) : 'User unavailable')}">${esc(user ? displayUserName(user) : 'User unavailable')}</span><span class="gpu-process-count">${group.count} ${group.count === 1 ? 'process' : 'processes'}</span></div>`).join('');
 }
+function gpuUsage(n) {
+  return n.isCloud && n.gpus.some(g => g.error) ? '—' : n.gpus.filter(g => g.occupied).length;
+}
 function gpuJobsCaption(n) {
   if (nodeStatus(n).connection === 'Off') return 'Server Off · GPUs unavailable';
   if (lastKnown(n.receivedAt)) return 'Last reported · Live status unavailable';
   if (n.stale) return 'Last observed · GPU data stale';
-  if (n.isCloud) return 'Standalone · observed GPU processes';
+  if (n.isCloud) return `Cloud · ${gpuUsage(n)} / ${n.total} GPUs with observed processes`;
   if (!n.slurmFresh) return 'Observed processes · Slurm data stale';
   return '';
 }
@@ -535,7 +542,9 @@ renderNodes = function() {
   const grid = $('#node-grid');
   const focusedFold = document.activeElement?.dataset?.foldNode;
   const focus = window.dashboardMotion.captureFocus?.(grid);
-  $('#classic-node-count').textContent = initialLoad() ? 'Loading…' : liveState.error ? 'Unknown' : `${nodes.filter(n => !n.isCloud).length} local`;
+  const clouds = nodes.filter(n => n.isCloud).length;
+  $('#classic-node-count').textContent = initialLoad() ? 'Loading…' : liveState.error ? 'Unknown'
+    : `${nodes.length - clouds} local` + (clouds ? ` · ${clouds} cloud` : '');
   if (liveState.mode === 'demo') {
     renderedCards = [];
     demoRender.nodes();
@@ -548,9 +557,9 @@ renderNodes = function() {
     const capacity = slurmCapacity(n);
     const summary = capacity ? ` · ${capacity.unallocated} unallocated` : '';
     const usageKnown = status.connection === 'On' && (n.isCloud || n.slurmFresh) && !n.hasUnknownGpuAllocation;
-    const inUse = usageKnown ? n.gpus.filter(g => g.occupied).length : '—';
+    const inUse = usageKnown ? gpuUsage(n) : '—';
     return {
-      id: n.id, stale: n.stale, age: ageText(n.receivedAt), usage: `${inUse} / ${n.total || '—'}`,
+      id: n.id, isCloud: n.isCloud, stale: n.stale, age: ageText(n.receivedAt), usage: `${inUse} / ${n.total || '—'}`,
       label: `${displayNodeName(n.id)} details, reporting ${status.connection}, Slurm ${status.slurm}, ${modelLabel + summary}`,
       sections: {
         '.node-header': `<div class="node-header"><div class="node-heading"><div class="node-title"><span class="node-name" translate="no">${esc(displayNodeName(n.id))}</span></div>${nodeStatusMarkup(n)}</div><span class="node-model-badge" title="${esc(modelLabel + summary)}">${esc(modelLabel)}${summary ? `<span class="node-unallocated">${summary}</span>` : ''}</span></div>`,
@@ -562,13 +571,13 @@ renderNodes = function() {
     };
   });
   const reuse = cards.length && grid.children?.length === cards.length && renderedCards.length === cards.length &&
-    cards.every((card, i) => renderedCards[i].id === card.id && renderedCards[i].gpus.length === card.gpus.length);
+    cards.every((card, i) => renderedCards[i].id === card.id && renderedCards[i].isCloud === card.isCloud && renderedCards[i].gpus.length === card.gpus.length);
   if (reuse) {
     cards.forEach((card, i) => updateNodeCard(grid.children[i], nodes[i], renderedCards[i], card));
   } else {
     grid.innerHTML = cards.length ? cards.map((card, i) => {
       const n = nodes[i];
-      return `<article class="node live-node panel ds-server-card ${card.stale ? 'drain-node' : ''}" aria-label="${esc(displayNodeName(card.id))}">
+      return `<article class="node live-node panel ds-server-card${card.isCloud ? ' cloud-node' : ''}${card.stale ? ' drain-node' : ''}" aria-label="${esc(displayNodeName(card.id))}">
         <button class="node-summary" data-node="${esc(card.id)}" aria-label="${esc(card.label)}">
           ${nodeAddressMarkup(card.id)}
           <span class="classic-only node-age">${esc(card.age)}</span>
@@ -576,7 +585,7 @@ renderNodes = function() {
           ${card.gpus.length ? '' : '<p class="node-no-gpu">Waiting for the node collector</p>'}
           ${card.sections['.resource-metrics']}
           ${card.sections['.node-storage']}
-          <span class="classic-only node-usage" title="GPUs with an allocation or observed process / reported GPUs">GPUS <strong>${esc(card.usage)}</strong></span>
+          <span class="classic-only node-usage" title="${n.isCloud ? 'GPUs with observed processes' : 'GPUs with an allocation or observed process'} / reported GPUs">GPUS <strong>${esc(card.usage)}</strong></span>
         </button>
         ${card.gpus.length ? `<div class="gpu-jobs-summary">${card.caption}${card.gpus.map((gpu, j) => gpuBlockMarkup(n, n.gpus[j], gpu)).join('')}</div>` : ''}
       </article>`;
@@ -848,7 +857,7 @@ function missingRecentReports(snapshot) {
   const recent = report => recentReport(report?.receivedAt);
   const reportedNodes = new Set(snapshot.nodes.map(report => report.data.server_name));
   return recent(previous.slurm) && !snapshot.slurm
-    || previous.nodes.some(report => recent(report) && !reportedNodes.has(report.data.server_name));
+    || previous.nodes.some(report => report.data.source_type !== 'cloud' && recent(report) && !reportedNodes.has(report.data.server_name));
 }
 async function loadSnapshot({force = false, resume = false} = {}) {
   if (document.hidden || liveState.loading || liveState.mode !== 'live') return;

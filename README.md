@@ -264,6 +264,14 @@ python collector_bridge.py slurm --config /secure/path/lattice.json --once
 
 연구실 에이전트가 이미 전송하는 `psutil.disk_usage(...).free`는 유지합니다. 클라우드 브리지는 `shutil.disk_usage(...).free`를 사용합니다. Linux에서 이 값은 일반 사용자가 사용할 수 있는 블록(`f_bavail`)을 사용하며, 디스크 조회가 실패하면 해당 용량을 `null`로 전송합니다.
 
+## BARO 대여 서버
+
+2026-12-29부터 BARO4(4장), BARO2(2장)를 별도 클라우드 카드로 표시합니다. 같은 호스트명을 사용하므로 보고 시 이름을 명시합니다. CPU와 RAM은 호스트 실측치이며, GPU별로 NVIDIA 연산 프로세스가 관찰된 사용자와 개수, UTIL, VRAM을 보여줍니다. 두 서버 모두 `/`의 여유 공간을 보고합니다. GPU UUID와 PID는 수집기 내부에서만 사용하며, 명령행과 SSH 접속 정보는 보내지 않습니다. Slurm 및 Rule 집계에 포함되지 않습니다.
+
+- `agents/baro_agent.py`는 Python 3, requests, nvidia-smi를 사용합니다. 설치 위치는 두 서버의 `~/.local/share/nlp-baro-status/`(0700)입니다. 로그인 없이도 사용자 crontab이 매분 `flock -n`으로 단일 수집기의 실행을 보장합니다. 정상 주기는 15초이며 연속 오류 시 최대 5분까지 간격을 늘립니다.
+- POST 경로는 `/api/report/cloud-gpu`입니다. `X-Status-Node`와 `server.name`은 일치해야 합니다. `X-Status-Token`에는 신뢰하는 서버에서 발급한 해당 노드 전용 값만 사용합니다. `src/worker.js`의 `baroLeases`에 등록한 대여 식별자로 `HMAC-SHA256(STATUS_REPORT_TOKEN, "cloud-gpu:<name>:<lease>")`의 소문자 hex를 생성해 SSH로 해당 호스트의 `report.token`(0600)에 전달합니다. 공용 키는 대여 서버에 저장하지 않습니다.
+- 수동 점검은 설치 디렉터리에서 `python3 -I baro_agent.py BARO4 --once`로 합니다. BARO2에서는 이름을 바꿉니다. 반납 시 사용자 crontab의 해당 줄과 실행 중인 수집기를 정리하고 전용 키를 삭제합니다. 서버에 접근할 수 없더라도 `baroLeases`에서 해당 항목을 삭제하고 배포하면 그 키가 폐기됩니다. 다시 대여할 때는 새 식별자를 사용합니다.
+
 ## 운영 종료된 노드
 
 Baro(`baro-1`)는 2026-09-27 대여 종료에 따라 대시보드에서 제외했습니다. API는 저장된 Baro 보고를 스냅샷에서 제외하고, 인증된 후속 node/cloud-gpu 보고에도 `410 node_retired`를 반환해 다시 등록되지 않게 합니다. Server1~4와 Slurm 수집에는 영향을 주지 않습니다. 대여 종료된 서버에 접속하거나 원격 파일을 변경할 필요는 없습니다.

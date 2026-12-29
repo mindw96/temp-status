@@ -47,7 +47,7 @@ Blueprint 대신 **New → Web Service**를 사용할 경우 아래 설정을 �
 
 2026-09-28 도메인 전환 후 기존 `https://temp-status.onrender.com`은 HTTP 404를 반환합니다. 따라서 현재 Server1~4의 수집기는 `site_url: https://status.nlp.io.kr`을 사용해야 합니다. 호스팅은 기존 Render `temp-status` 서비스 그대로이며 전송 토큰도 유지합니다.
 
-새 주소를 확인한 뒤 Server1~4의 별도 대시보드 수집기 설정에서 `site_url`을 해당 HTTPS 주소로 변경하고 서비스를 재시작합니다. Baro는 대여 종료로 운영 대상에서 제외되었습니다. 원본 연구실 수집기와 Sites 연결은 보존합니다. 이 저장소 브리지의 `auth_mode: cloudflare`는 `X-Status-Token` 인증 방식을 뜻하므로 Render에서도 그대로 사용할 수 있습니다.
+새 주소를 확인한 뒤 Server1~4의 별도 대시보드 수집기 설정에서 `site_url`을 해당 HTTPS 주소로 변경하고 서비스를 재시작합니다. BARO4와 BARO2는 [별도 클라우드 수집기](README.md#baro-대여-서버)를 사용합니다. 이전 `baro-1`은 계속 제외합니다. 원본 연구실 수집기와 Sites 연결은 보존합니다. 이 저장소 브리지의 `auth_mode: cloudflare`는 `X-Status-Token` 인증 방식을 뜻하므로 Render에서도 그대로 사용할 수 있습니다.
 
 기존 서비스의 코드만 업데이트할 때는 수집기 주소나 토큰을 다시 설정할 필요가 없습니다. 서비스를 다른 주소로 옮길 때만 수집기의 `site_url`을 변경하고 Server1~4의 노드 보고와 Server1의 Slurm 보고 수신을 검증합니다. 토큰 값은 GitHub나 채팅으로 전달하지 않습니다.
 

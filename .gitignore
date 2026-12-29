@@ -19,6 +19,7 @@ __pycache__/
 .dev.vars.*
 config.json
 config.env
+report.token
 *.sqlite
 *.sqlite3
 *.sqlite3-*

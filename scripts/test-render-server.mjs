@@ -3,7 +3,7 @@ import {request as httpRequest} from 'node:http';
 import {spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {gunzipSync, brotliDecompressSync} from 'node:zlib';
-import {createHash} from 'node:crypto';
+import {createHash, createHmac} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {STATIC_ASSETS} from './static-assets.mjs';
 import {createRenderServer} from './render-server.mjs';
@@ -247,6 +247,23 @@ try {
   assert.equal(freshNode.data.gpus[0].gpu_utilization, 91);
   assert.ok(freshNode.receivedAt >= previousReceivedAt);
   assert.ok(freshSnapshot.serverTime >= freshNode.receivedAt);
+  // A rental can only publish its own cloud report, never a lab node or Slurm.
+  for (const name of ['BARO4', 'BARO2']) {
+    const auth = createHmac('sha256', token).update('cloud-gpu:' + name + ':20261229').digest('hex');
+    const scoped = (kind, body, claim = name) => raw(base, '/api/report/' + kind, {
+      method: 'POST', headers: {'X-Status-Token': auth, 'X-Status-Node': claim}, body: JSON.stringify(body)
+    });
+    const report = {...cloud, server: {name}};
+    assert.equal((await scoped('cloud-gpu', report)).status, 200);
+    assert.equal((await scoped('cloud-gpu', cloud)).status, 403);
+    assert.equal((await scoped('cloud-gpu', report, name === 'BARO4' ? 'BARO2' : 'BARO4')).status, 401);
+    assert.equal((await scoped('node', node)).status, 401);
+    assert.equal((await scoped('slurm', slurm)).status, 401);
+    assert.equal((await post('cloud-gpu', report, auth)).status, 401);
+  }
+  const rentals = (await getSnapshot()).nodes.filter(n => n.data.server_name.startsWith('BARO'));
+  assert.deepEqual(rentals.map(n => n.data.server_name).sort(), ['BARO2', 'BARO4']);
+  assert.ok(rentals.every(n => n.data.source_type === 'cloud'));
   const health = await raw(base, '/healthz', {headers: {'If-None-Match': '*'}});
   assert.equal(health.status, 200); assert.equal(health.headers.etag, undefined);
   const missingAsset = await raw(base, '/missing.js', {headers: {'If-None-Match': '*'}});
@@ -259,7 +276,7 @@ try {
   const streamedOversize = await raw(base, '/api/report/node', {method: 'POST', headers: {'X-Status-Token': token, 'Transfer-Encoding': 'chunked'}, body: Buffer.alloc(8 * 1024 * 1024 + 1, 32)});
   assert.equal(streamedOversize.status, 413);
   assert.equal(JSON.parse(streamedOversize.body).error, 'payload_too_large');
-  assert.equal((await getSnapshot()).nodes.length, 2);
+  assert.equal((await getSnapshot()).nodes.length, 4);
   await close(server);
   server = await listen();
   const restarted = JSON.parse((await raw(`http://127.0.0.1:${server.address().port}`, '/api/snapshot')).body);

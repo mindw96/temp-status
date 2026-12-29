@@ -165,6 +165,7 @@
       }
       .gpu-metric:first-child { grid-row: 3; margin-top: 4px }
       .gpu-metric:nth-child(2) { grid-row: 2; margin-top: 8px }
+      .gpu-owners { grid-area: 4/1/5/-1; margin-top: 4px }
       .gpu-job-id { grid-area: 4/1; width: max-content; max-width: 85px; margin-top: 4px }
       .gpu-job-name { grid-area: 4/2/5/-1; margin-top: 4px }
       .gpu-job-name::before { content: "· "; color: var(--text-tertiary) }
