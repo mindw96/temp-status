@@ -7,7 +7,7 @@ const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 function mountIcons(root=document){root.querySelectorAll('[data-icon]:not(.t-icon)').forEach(el=>el.innerHTML=icon(el.dataset.icon));}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Display aliases only: collection identifiers and Slurm node keys stay unchanged.
-const localNodeNames={devbox:'Server1',server2:'Server2',ubuntu:'Server3',server4:'Server4'};
+const localNodeNames={devbox:'Server 1',server2:'Server 2',ubuntu:'Server 3',server4:'Server 4'};
 const nodeDisplayNames=Object.freeze({...localNodeNames,BARO4:'BARO 4',BARO2:'BARO 2'});
 const nodeAddresses=Object.freeze({devbox:'10.0.12.120',server2:'10.0.12.121',ubuntu:'10.0.12.123',server4:'10.0.12.163'});
 const nodeAddressMarkup=id=>Object.hasOwn(nodeAddresses,id)?`<div class="node-address">${esc(nodeAddresses[id])}</div>`:'';
@@ -298,11 +298,13 @@ function renderJobFilters() {
 }
 function jobsForFilterCounts() {
   const q = state.search.trim().toLowerCase();
+  const nodeQuery = q.replace(/^server([1-4])$/, 'server $1');
   const group = researchGroups.find(({name}) => name === state.group);
   return currentJobs().filter(job => (!state.user || job.user === state.user) && jobMatchesServer(job, state.server)
     && (!state.group || group?.members.includes(job.user))
-    && (!q || [job.name, job.user, displayUserName(job.user), job.id, job.target, jobIsPending(job) ? requestedNodeList(job) : displayNodeList(job.target), jobIsPending(job) ? displayNodeList(requestedNodeList(job)) : '',
-      jobIsPending(job) ? pendingReason(job).label : '']
+    && (!q || displayNodeList(jobIsPending(job) ? requestedNodeList(job) : job.target).toLowerCase().includes(nodeQuery)
+      || [job.name, job.user, displayUserName(job.user), job.id, job.target,
+        jobIsPending(job) ? requestedNodeList(job) : '', jobIsPending(job) ? pendingReason(job).label : '']
       .some(value => String(value ?? '').toLowerCase().includes(q))));
 }
 function filteredJobs(all = jobsForFilterCounts()) {

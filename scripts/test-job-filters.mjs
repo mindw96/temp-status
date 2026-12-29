@@ -100,14 +100,14 @@ const ruleRow = (node, pool) => {
   const row = ruleSection(node).split('<th scope="row">' + pool + '</th>')[1].split('</tr>')[0];
   return [...row.matchAll(/<td[^>]*>([^<]+)<\/td>/g)].map(match => match[1]);
 };
-assert.deepEqual(ruleRow('Server1','Merging'), ['0','6','6']);
-assert.deepEqual(ruleRow('Server1','R&amp;R'), ['0','0','0']);
+assert.deepEqual(ruleRow('Server 1','Merging'), ['0','6','6']);
+assert.deepEqual(ruleRow('Server 1','R&amp;R'), ['0','0','0']);
 const hiddenRuleNames = /Leesh|Mei|LeeKI|Zuchi|lg_s1_leesh|lg_s2_chunmei|lg_s4_leeki|lg_s4_zuchi/;
-assert.deepEqual(ruleRow('Server4','R&amp;R'), ['0','4','4']);
+assert.deepEqual(ruleRow('Server 4','R&amp;R'), ['0','4','4']);
 assert.doesNotMatch(element('#dialog-content').innerHTML, hiddenRuleNames);
-assert.deepEqual(ruleRow('Server2','Editing'), ['0','3','3']);
-assert.match(ruleSection('Server4'), /NDMI \(GPU 0–1\).*— \/ 2 with processes/);
-assert.deepEqual(ruleRow('Server3','Shared'), ['0','4','4']);
+assert.deepEqual(ruleRow('Server 2','Editing'), ['0','3','3']);
+assert.match(ruleSection('Server 4'), /NDMI \(GPU 0–1\).*— \/ 2 with processes/);
+assert.deepEqual(ruleRow('Server 3','Shared'), ['0','4','4']);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /lg_s1_open|lg_s1_cpu/);
 for (const [reason, code] of [
   ['missing rules', 'delete liveState.snapshot.slurm.data.gpu_rules'],
@@ -132,7 +132,7 @@ assert.match(evaluate('gpuRulesMarkup()'), /Not specified/);
 freshRules();
 evaluate(`$('#detail-dialog').open = true; $('#detail-dialog').scrollTop = 123;
   liveState.snapshot.slurm.data.gpu_rules.pools[0].gpus = 5; render();`);
-assert.deepEqual(ruleRow('Server1','Merging'), ['0','5','5']);
+assert.deepEqual(ruleRow('Server 1','Merging'), ['0','5','5']);
 assert.doesNotMatch(element('#dialog-content').innerHTML, hiddenRuleNames);
 assert.equal(element('#detail-dialog').scrollTop, 123, 'Refreshing an open Rule view preserves dialog scroll');
 
@@ -151,20 +151,20 @@ freshRules();
 evaluate(`liveState.snapshot.nodes[3].data.gpus = [0,1,2,3].map(id => ({
   id, slurm_gres_index:id < 2 ? null : id - 2, processes:id === 0 ? [{pid:1},{pid:2}] : []
 })); normalizeSnapshot(liveState.snapshot); state.search='unmatched'; render(); state.search='';`);
-assert.deepEqual(ruleRow('Server1','Merging'), ['2','6','4']);
-assert.match(evaluate('pendingPoolUsage("lg_s1_merging")'), /Server1 · Merging · 2 \/ 6 allocated · 4 quota left/);
+assert.deepEqual(ruleRow('Server 1','Merging'), ['2','6','4']);
+assert.match(evaluate('pendingPoolUsage("lg_s1_merging")'), /Server 1 · Merging · 2 \/ 6 allocated · 4 quota left/);
 assert.equal(evaluate('pendingPoolUsage("lg_s1_leesh")'), '');
 assert.equal(evaluate('pendingPoolUsage("lg_s4_zuchi")'), '');
-assert.deepEqual(ruleRow('Server2','Editing'), ['2','3','1']);
-assert.deepEqual(ruleRow('Server4','R&amp;R'), ['1','4','3']);
-assert.match(ruleSection('Server4'), /0 \/ 2 unallocated/);
+assert.deepEqual(ruleRow('Server 2','Editing'), ['2','3','1']);
+assert.deepEqual(ruleRow('Server 4','R&amp;R'), ['1','4','3']);
+assert.match(ruleSection('Server 4'), /0 \/ 2 unallocated/);
 assert.deepEqual(plain(evaluate("slurmCapacity(nodes.find(n => n.id === 'server4'))")), {total: 2, unallocated: 0});
-assert.match(ruleSection('Server4'), /NDMI \(GPU 0–1\).*1 \/ 2 with processes/);
+assert.match(ruleSection('Server 4'), /NDMI \(GPU 0–1\).*1 \/ 2 with processes/);
 evaluate(`liveState.snapshot.nodes[3].receivedAt -= FRESHNESS_MS;
   liveState.snapshot.slurm.data.gpu_rules.pools.find(p=>p.qos==='lg_s2_editing').gpus=1;
   normalizeSnapshot(liveState.snapshot); render();`);
-assert.match(ruleSection('Server4'), /NDMI \(GPU 0–1\).*— \/ 2 with processes/);
-assert.deepEqual(ruleRow('Server2','Editing'), ['2','1','0'], 'A reduced cap cannot leave negative quota');
+assert.match(ruleSection('Server 4'), /NDMI \(GPU 0–1\).*— \/ 2 with processes/);
+assert.deepEqual(ruleRow('Server 2','Editing'), ['2','1','0'], 'A reduced cap cannot leave negative quota');
 report([
   job(6, 'alice', 'devbox', 'R', {alloc_gpus:'2'}),
   job(7, 'bob', 'server[2,4]', 'R', {qos:'lg_s2_agent', alloc_gpus:'3'}),
@@ -172,10 +172,10 @@ report([
 ]);
 freshRules();
 evaluate('render()');
-assert.deepEqual(ruleRow('Server1','Merging'), ['—','6','—'], 'Missing QoS makes the affected node ambiguous');
-assert.deepEqual(ruleRow('Server2','A&amp;D'), ['—','3','—'], 'Never charge a multi-node total to one server');
-assert.deepEqual(ruleRow('Server4','R&amp;R'), ['—','4','—'], 'A request is not an allocation');
-assert.deepEqual(ruleRow('Server2','Editing'), ['0','3','3']);
+assert.deepEqual(ruleRow('Server 1','Merging'), ['—','6','—'], 'Missing QoS makes the affected node ambiguous');
+assert.deepEqual(ruleRow('Server 2','A&amp;D'), ['—','3','—'], 'Never charge a multi-node total to one server');
+assert.deepEqual(ruleRow('Server 4','R&amp;R'), ['—','4','—'], 'A request is not an allocation');
+assert.deepEqual(ruleRow('Server 2','Editing'), ['0','3','3']);
 evaluate('showGroups(); render();');
 assert.match(element('#dialog-content').innerHTML, /Research groups/);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /GPU allocation rules/);
@@ -313,11 +313,11 @@ for (const time of ['invalid','0:99:00','-1:11:00','07:23:77']) {
 const targetRows = () => element('#job-rows').innerHTML;
 report([job(42, 'alice', 'devbox', 'R', {time_limit:'06:00:00', time:'05:52:00'}),
   job(43, 'bob', '(Resources)', 'PD', {time_limit:'00:10:00', time:'00:00', req_node_list:'ubuntu'})]);
-assert.match(targetRows(), /class="job-state">Running ·.*>Server1<.*class="job-limit".*8m left/);
-assert.match(targetRows(), /class="job-state">Pending ·.*>Server3 requested<.*Insufficient resources/);
+assert.match(targetRows(), /class="job-state">Running ·.*>Server 1<.*class="job-limit".*8m left/);
+assert.match(targetRows(), /class="job-state">Pending ·.*>Server 3 requested<.*Insufficient resources/);
 tabs[2].dispatch('click');
 assert.doesNotMatch(targetRows(), /class="job-state"|class="job-limit"/);
-assert.match(targetRows(), /Requested: Server3/);
+assert.match(targetRows(), /Requested: Server 3/);
 tabs[1].dispatch('click');
 assert.doesNotMatch(targetRows(), /class="job-state"/);
 assert.match(targetRows(), /8m left/);
@@ -361,11 +361,13 @@ assert.equal(element('#running-jobs').textContent, 0);
 assert.deepEqual(apply({server: 'devbox'}).visibleJobIds, ['101']);
 assert.deepEqual(apply({server: 'server4'}).visibleJobIds, ['102', '107']);
 assert.deepEqual(apply({server: 'ubuntu'}).visibleJobIds, ['106']);
-assert.match(element('#job-rows').innerHTML, /Server3 requested/);
+assert.match(element('#job-rows').innerHTML, /Server 3 requested/);
 assert.deepEqual(apply({server: '@unassigned'}).visibleJobIds, ['101', '102', '103', '104', '105', '106']);
 assert.match(element('#job-rows').innerHTML, /Server not specified/);
 // Search accepts reported hostnames and display aliases, but not batch hosts.
 assert.deepEqual(apply({server: '', search: 'devbox'}).visibleJobIds, ['101']);
+assert.deepEqual(apply({search: 'Server 1'}).visibleJobIds, ['101']);
+assert.deepEqual(apply({search: 'Server 3'}).visibleJobIds, ['106']);
 assert.deepEqual(apply({search: 'Server1'}).visibleJobIds, ['101']);
 assert.deepEqual(apply({search: 'Server3'}).visibleJobIds, ['106']);
 assert.deepEqual(apply({server: 'server2', search: '', user: 'bob'}).visibleJobIds, []);
@@ -373,8 +375,8 @@ assert.deepEqual(apply({user: 'alice', jobState: 'PENDING'}).visibleJobIds, ['10
 assert.deepEqual(apply({jobState: 'RUNNING'}).visibleJobIds, []);
 assert.equal(element('#pending-jobs').textContent, 2, 'Status counts retain the user/server filters');
 evaluate('showJob("106")');
-assert.match(element('#dialog-content').innerHTML, /<dt>Requested nodes<\/dt><dd>Server3<\/dd>/);
-assert.doesNotMatch(element('#dialog-content').innerHTML, /<dt>Assigned nodes<\/dt><dd>Server3/);
+assert.match(element('#dialog-content').innerHTML, /<dt>Requested nodes<\/dt><dd>Server 3<\/dd>/);
+assert.doesNotMatch(element('#dialog-content').innerHTML, /<dt>Assigned nodes<\/dt><dd>Server 3/);
 evaluate('showJob("105")');
 assert.match(element('#dialog-content').innerHTML, /<dt>Requested nodes<\/dt><dd>Not specified<\/dd>/);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /Slurm priority/);
@@ -622,8 +624,8 @@ evaluate(`liveState.snapshot.nodes.find(n => n.data.server_name === 'server2').d
 ]; normalizeSnapshot(liveState.snapshot); showJob('54901');`);
 assert.match(element('#dialog-content').innerHTML, /<dt>Requested GPUs<\/dt><dd>2<\/dd>/);
 assert.match(element('#dialog-content').innerHTML, /<dt>Slurm allocated GPUs<\/dt><dd>2<\/dd>/);
-assert.match(element('#dialog-content').innerHTML, /<dt>GPUs with observed processes<\/dt><dd>1 GPU · Server2 \/ GPU 0<\/dd>/);
-assert.doesNotMatch(element('#dialog-content').innerHTML, /Server2 \/ GPU 2/);
+assert.match(element('#dialog-content').innerHTML, /<dt>GPUs with observed processes<\/dt><dd>1 GPU · Server 2 \/ GPU 0<\/dd>/);
+assert.doesNotMatch(element('#dialog-content').innerHTML, /Server 2 \/ GPU 2/);
 evaluate(`liveState.snapshot.slurm.receivedAt = Date.now() - FRESHNESS_MS - 1; showJob('54901');`);
 assert.match(element('#dialog-content').innerHTML, /Unavailable while Slurm data is stale/);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /1 GPU ·/);
@@ -698,7 +700,7 @@ assert.equal(cardUnallocated(emptySlot('server2')), false);
 assert.match(emptySlot('server2'), /<span class="gpu-job-status">Allocation unavailable<\/span>/);
 evaluate("showNode('server2')");
 assert.match(element('#dialog-content').innerHTML, /<span class="gpu-job-empty">Allocation unavailable<\/span>/);
-assert.equal(cardUnallocated(emptySlot('ubuntu')), true, 'Missing Server2 indices do not affect another server');
+assert.equal(cardUnallocated(emptySlot('ubuntu')), true, 'Missing Server 2 indices do not affect another server');
 evaluate(`Object.assign(liveState.snapshot.slurm.data.squeue.at(-1), {req_gpus:'', alloc_gpus:''});
   normalizeSnapshot(liveState.snapshot);`);
 assert.equal(cardUnallocated(emptySlot('server2')), true, 'A job with no GPU request does not suppress an unallocated slot');
@@ -738,8 +740,8 @@ assert.match(sharedCard, /class="gpu-more" data-node="server2" data-detail-gpu="
 assert.ok(sharedCard.lastIndexOf('class="gpu-job-name"') < sharedCard.indexOf('class="gpu-metrics"'));
 assert.equal([...sharedCard.matchAll(/role="meter"/g)].length, 2);
 evaluate('showJob("54901")');
-assert.match(element('#dialog-content').innerHTML, /<dt>Allocated GPU devices<\/dt><dd>Server2 \/ GPU 0, Server2 \/ GPU 2<\/dd>/);
-assert.match(element('#dialog-content').innerHTML, /<dt>GPUs with observed processes<\/dt><dd>1 GPU · Server2 \/ GPU 0<\/dd>/);
+assert.match(element('#dialog-content').innerHTML, /<dt>Allocated GPU devices<\/dt><dd>Server 2 \/ GPU 0, Server 2 \/ GPU 2<\/dd>/);
+assert.match(element('#dialog-content').innerHTML, /<dt>GPUs with observed processes<\/dt><dd>1 GPU · Server 2 \/ GPU 0<\/dd>/);
 // A fresh node with a missing map cannot use its display index as a substitute.
 evaluate("delete liveState.snapshot.nodes.find(n => n.data.server_name === 'server2').data.gpus[2].slurm_gres_index; normalizeSnapshot(liveState.snapshot);");
 assert.doesNotMatch(idleMarkup(), /54901|ryujh/);
@@ -1045,7 +1047,7 @@ const poolLabels = html => [...html.matchAll(/class="gpu-pool-badge"[^>]*>([^<]*
 renderPoolNode();
 assert.deepEqual(poolLabels(poolCard(0)), ['NDMI']);
 assert.deepEqual(poolLabels(poolCard(1)), ['NDMI']);
-assert.deepEqual(poolLabels(poolCard(2)), ['Shared'], 'Server4 Unassigned/open jobs use the Shared display label');
+assert.deepEqual(poolLabels(poolCard(2)), ['Shared'], 'Server 4 Unassigned/open jobs use the Shared display label');
 for (const id of [0, 1]) {
   assert.match(poolCard(id), /김하영\(kimhy\)/);
   assert.match(poolCard(id), /data-source="allocation"/);
