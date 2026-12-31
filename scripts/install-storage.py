@@ -27,7 +27,7 @@ trap 'rm -f -- storage_rankings.py nlp-status-storage.service nlp-status-storage
 """
     for relative in ("storage_rankings.py", "ops/nlp-status-storage.service", "ops/nlp-status-storage.timer"):
         file = ROOT / relative
-        body = file.read_text().replace("@DATA@", mount)
+        body = file.read_text().replace("@DATA@", mount).rstrip()
         script += f"cat > {file.name} <<'STORAGE_EOF'\n{body}\nSTORAGE_EOF\n"
     script += """
 /usr/bin/python3 -IB -c 'compile(open("storage_rankings.py").read(),"storage_rankings.py","exec")'
@@ -54,7 +54,7 @@ install -o root -g root -m 0644 storage_rankings.py "$lib/"
 install -o root -g root -m 0644 nlp-status-storage.service nlp-status-storage.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now nlp-status-storage.timer
-systemctl start --no-block nlp-status-storage.service
+systemctl restart --no-block nlp-status-storage.service
 systemctl is-active --quiet nlp-status-storage.timer
 echo "Installed. Low-priority scan scheduled."
 """

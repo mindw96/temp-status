@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import stat
 import subprocess
@@ -41,13 +42,25 @@ def local_folders(root):
     return folders
 
 
+def disk_command(root, folders):
+    # A single du root avoids retaining every inode from millions of ordinary files.
+    excluded = (set(os.listdir(root)) - set(folders)) | {"mindw"}
+    if any(not re.fullmatch(r"[a-zA-Z0-9_.+-]+", name) for name in excluded):
+        raise ValueError("unsafe_exclusion")
+    return ["/usr/bin/du", "-x", "-B1", "--null", "--max-depth=1",
+            *("--exclude=./" + name for name in sorted(excluded)), "--", "."]
+
+
 def top_three(output, folders):
     sizes = {}
     for line in output.split(b"\0"):
         if not line:
             continue
-        size, user = line.decode("ascii").split("\t")
-        if user not in folders or user in sizes or not size.isdecimal():
+        size, name = line.decode("ascii").split("\t")
+        if name == ".":
+            continue
+        user = name.removeprefix("./")
+        if name != "./" + user or user not in folders or user in sizes or not size.isdecimal():
             raise ValueError("invalid_total")
         sizes[user] = int(size)
     if set(sizes) != set(folders):
@@ -102,7 +115,7 @@ def collect(root, folders):
                 if process is None:
                     # One process per disk counts hard links once. No symlink traversal.
                     process = subprocess.Popen(
-                        ["/usr/bin/du", "-sx", "-B1", "--null", "--", *folders], cwd=root,
+                        disk_command(root, folders), cwd=root,
                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={"LC_ALL": "C"})
                 else:
                     process.send_signal(signal.SIGCONT)
@@ -116,13 +129,16 @@ def collect(root, folders):
             process.stdout.close()
 
 
-def publish(path, key, rows):
+def previous_results(path):
     try:
         cache = json.loads(path.read_bytes())
     except (FileNotFoundError, ValueError):
         cache = {}
-    if not isinstance(cache, dict):
-        cache = {}
+    return cache if isinstance(cache, dict) else {}
+
+
+def publish(path, key, rows):
+    cache = previous_results(path)
     cache[key] = {"measured_at": time.time_ns() // 1_000_000, "rows": rows}
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as stream:
         json.dump(cache, stream, separators=(",", ":"))
@@ -131,7 +147,13 @@ def publish(path, key, rows):
 
 
 def main():
+    previous = previous_results(CACHE)
     for key in ("main", "data"):
+        # Do not rescan a successful disk when the service is restarted within the hour.
+        saved = previous.get(key)
+        if (isinstance(saved, dict) and type(saved.get("measured_at")) is int
+                and saved["measured_at"] // 3_600_000 == int(time.time()) // 3600):
+            continue
         start = time.monotonic()
         try:
             root = RUNTIME / key

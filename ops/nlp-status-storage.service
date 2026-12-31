@@ -26,6 +26,7 @@ CPUQuota=10%
 CPUWeight=1
 IOWeight=1
 MemoryMax=192M
+MemorySwapMax=0
 TasksMax=8
 TimeoutStartSec=52min
 ExecStart=/usr/bin/python3 -I -B -u /usr/local/lib/nlp-status-storage/storage_rankings.py
