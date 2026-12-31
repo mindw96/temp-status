@@ -1,0 +1,149 @@
+"""One hourly pass over isolated local lab folders. No network or Slurm access."""
+import json
+import os
+from pathlib import Path
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+
+RUNTIME = Path("/run/nlp-status-storage")
+CACHE = Path("/var/lib/nlp-status-storage/rankings.json")
+# Only public lab accounts. Administrative, system and temporary accounts stay in Other used.
+USERS = frozenset("""
+kangjh kimjh parkyr parksh kimmj leekh leesh choihj chunmei zuchi leejg ahnjm seois
+kimgy kimhj kimyh leejy yangdj janghj chasj choihb kangmk ryujh phdkimjh leeki anu kimhy nash
+""".split())
+
+
+def local_folders(root):
+    """Require the service's read-only, non-recursive bind, never a live NAS tree."""
+    mounts = [line.split() for line in Path("/proc/self/mountinfo").read_text().splitlines()]
+    local = [m for m in mounts if m[4] == str(root)]
+    if (len(local) != 1 or "ro" not in local[0][5].split(",")
+            or local[0][local[0].index("-") + 1] != "ext4"
+            or any(m[4].startswith(str(root) + "/") for m in mounts)):
+        raise ValueError("unsafe_mount")
+    device = root.stat().st_dev
+    if (root.name == "main") != (device == os.stat("/").st_dev):
+        raise ValueError("wrong_device")
+    folders = []
+    for user in sorted(USERS - {"mindw"}):
+        try:
+            info = (root / user).lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(info.st_mode) and info.st_dev == device:
+            folders.append(user)
+    if not folders:
+        raise ValueError("no_local_folders")
+    return folders
+
+
+def top_three(output, folders):
+    sizes = {}
+    for line in output.split(b"\0"):
+        if not line:
+            continue
+        size, user = line.decode("ascii").split("\t")
+        if user not in folders or user in sizes or not size.isdecimal():
+            raise ValueError("invalid_total")
+        sizes[user] = int(size)
+    if set(sizes) != set(folders):
+        raise ValueError("incomplete_totals")
+    sizes.pop("mindw", None)
+    return [{"user": u, "bytes": sizes[u]} for u in sorted(sizes, key=lambda u: (-sizes[u], u))[:3]]
+
+
+def io_sample(disk_stat):
+    # PSI reports microseconds of I/O stalls, device busy time is in milliseconds.
+    pressure = Path("/proc/pressure/io").read_text().splitlines()[0].split("total=")[1]
+    return time.monotonic(), int(pressure), int(disk_stat.read_text().split()[9])
+
+
+def busy(before, after, paused):
+    seconds, stalls, active = (a - b for a, b in zip(after, before))
+    if min(seconds, stalls, active) < 0 or seconds == 0:
+        return True
+    return (stalls > seconds * (15_000 if paused else 40_000)
+            or active > seconds * (350 if paused else 700))
+
+
+def collect(root, folders):
+    device = root.stat().st_dev
+    disk_stat = Path(f"/sys/dev/block/{os.major(device)}:{os.minor(device)}/stat")
+    previous = io_sample(disk_stat)
+    deadline = previous[0] + 25 * 60
+    process = None
+    paused = True
+    quiet = 0
+    try:
+        while time.monotonic() < deadline:
+            if paused:
+                time.sleep(2)
+            else:
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+                else:
+                    if process.returncode:
+                        raise ValueError("scan_failed")
+                    return top_three(process.stdout.read(), folders)
+            now = io_sample(disk_stat)
+            hold = busy(previous, now, paused)
+            previous = now
+            quiet = 0 if hold else quiet + 1
+            if not paused and hold:
+                process.send_signal(signal.SIGSTOP)
+                paused = True
+            elif paused and quiet >= 2:
+                if process is None:
+                    # One process per disk counts hard links once. No symlink traversal.
+                    process = subprocess.Popen(
+                        ["/usr/bin/du", "-sx", "-B1", "--null", "--", *folders], cwd=root,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={"LC_ALL": "C"})
+                else:
+                    process.send_signal(signal.SIGCONT)
+                paused = False
+        raise TimeoutError("scan_deferred")
+    finally:
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            process.stdout.close()
+
+
+def publish(path, key, rows):
+    try:
+        cache = json.loads(path.read_bytes())
+    except (FileNotFoundError, ValueError):
+        cache = {}
+    if not isinstance(cache, dict):
+        cache = {}
+    cache[key] = {"measured_at": time.time_ns() // 1_000_000, "rows": rows}
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as stream:
+        json.dump(cache, stream, separators=(",", ":"))
+        os.fchmod(stream.fileno(), 0o640)
+    os.replace(stream.name, path)
+
+
+def main():
+    for key in ("main", "data"):
+        start = time.monotonic()
+        try:
+            root = RUNTIME / key
+            folders = local_folders(root)
+            rows = collect(root, folders)
+            publish(CACHE, key, rows)
+            print(f"{key} published, {len(folders)} folders, {time.monotonic()-start:.1f}s")
+        except (OSError, ValueError) as error:
+            # Never log paths, raw user lists or partial totals.
+            reason = str(error) if type(error) in (TimeoutError, ValueError) else type(error).__name__
+            print(f"{key} unchanged, {reason}, {time.monotonic()-start:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

@@ -293,6 +293,7 @@ function showRules(node = '') {
 function renderLiveDialog() {
   const dialog = $('#detail-dialog');
   if (!dialog.open) return;
+  if (dialog.dataset.view === 'storage') return renderStorageCards();
   const focus = window.dashboardMotion.captureFocus?.(dialog);
   const {view, detailId} = dialog.dataset;
   let html;
@@ -455,14 +456,14 @@ function gpuBlockParts(n, g) {
 function gpuBlockMarkup(n, g, parts = gpuBlockParts(n, g)) {
   return `<div class="${parts.className}" ${parts.attributes}><div class="gpu-job-items">${parts.jobs}</div><div class="gpu-metrics">${parts.metrics}</div></div>`;
 }
-function storageMarkup(n, detailed = false) {
+function storageDisks(n) {
   const stale = n.stale && !lastKnown(n.receivedAt);
   const raw = n.raw || {};
   const disks = [
-    {label: 'Main disk', warnGiB: 100, path: raw.disk_path, total: raw.total_disk_gb, free: raw.free_disk_gb, used: raw.used_disk_gb},
-    {label: 'Data disk', warnGiB: 500, path: raw.subdisk_path, total: raw.total_subdisk_gb, free: raw.free_subdisk_gb, used: raw.used_subdisk_gb}
+    {key: 'main', label: 'Main disk', warnGiB: 100, path: raw.disk_path, total: raw.total_disk_gb, free: raw.free_disk_gb, used: raw.used_disk_gb},
+    {key: 'data', label: 'Data disk', warnGiB: 500, path: raw.subdisk_path, total: raw.total_subdisk_gb, free: raw.free_subdisk_gb, used: raw.used_subdisk_gb}
   ].filter(disk => disk.path || [disk.total, disk.free, disk.used].some(value => validNumber(value) !== null));
-  return `<div class="node-storage ${stale ? 'is-stale' : ''}" aria-label="Storage usage and available space">${disks.length ? disks.map(disk => {
+  return disks.map(disk => {
     const total = validNumber(disk.total) !== null && disk.total > 0 ? disk.total : null;
     const free = validNumber(disk.free) !== null && disk.free >= 0 && (total === null || disk.free <= total) ? disk.free : null;
     const used = validNumber(disk.used) !== null && disk.used >= 0 && total !== null && disk.used <= total ? disk.used : null;
@@ -476,8 +477,16 @@ function storageMarkup(n, detailed = false) {
       if (free <= 20) risk = 'Critical';
       else if (value >= 95 && free <= disk.warnGiB) risk = 'Warning';
     }
-    const alert = risk ? `<span role="img" aria-label="${risk}: low disk space">${icon('warning')}</span>` : '';
     const usage = value === null ? '—' : (value > 99 && value < 100 ? (value > 99.9 ? '>99.9%' : value.toFixed(1) + '%') : percent(value));
+    return {...disk, total, free, used, capacity, value, risk, usage};
+  });
+}
+function storageMarkup(n, detailed = false) {
+  const stale = n.stale && !lastKnown(n.receivedAt);
+  const disks = storageDisks(n);
+  return `<div class="node-storage ${stale ? 'is-stale' : ''}" aria-label="Storage usage and available space">${disks.length ? disks.map(disk => {
+    const {total, free, used, value, risk, usage} = disk;
+    const alert = risk ? `<span role="img" aria-label="${risk}: low disk space">${icon('warning')}</span>` : '';
     const space = v => v === null ? 'Not reported' : `${compactGiB(v)} GiB`;
     const description = stale ? 'Stale report · Awaiting fresh data' : `${usage} of usable space used · ${space(free)} free · ${space(total)} total`;
     const detail = detailed && !stale ? `<span class="storage-detail">${space(used)} used · ${space(total)} total capacity</span>` : '';

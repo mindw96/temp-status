@@ -1,0 +1,31 @@
+[Unit]
+Description=NLP Lab local storage rankings
+ConditionPathIsMountPoint=@DATA@
+ConditionPathIsDirectory=/home
+
+[Service]
+Type=oneshot
+User=root
+Group=mindw
+UMask=0027
+RuntimeDirectory=nlp-status-storage
+RuntimeDirectoryMode=0700
+StateDirectory=nlp-status-storage
+StateDirectoryMode=0750
+BindReadOnlyPaths=/home:/run/nlp-status-storage/main:norbind @DATA@:/run/nlp-status-storage/data:norbind
+ProtectHome=read-only
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=10%
+CPUWeight=1
+IOWeight=1
+MemoryMax=192M
+TasksMax=8
+TimeoutStartSec=52min
+ExecStart=/usr/bin/python3 -I -B -u /usr/local/lib/nlp-status-storage/storage_rankings.py

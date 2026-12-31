@@ -107,10 +107,31 @@ async function rentalToken(secret, name) {
   return Array.from(new Uint8Array(signature), b => b.toString(16).padStart(2,'0')).join('');
 }
 const a100ReportingEnabled=env=>typeof env.A100_REPORT_TOKEN==='string'&&Boolean(env.A100_REPORT_TOKEN.trim())&&env.A100_REPORT_TOKEN.length<=1024&&env.A100_REPORT_TOKEN!==env.STATUS_REPORT_TOKEN;
+function diskRanking(disk) {
+  const measured_at = disk?.measured_at;
+  if (!Number.isSafeInteger(measured_at) || measured_at < 1e12 || measured_at > Date.now() + 60000
+    || !Array.isArray(disk.rows) || disk.rows.length > 128) return;
+  const seen = new Set(), rows = [];
+  for (const row of disk.rows) {
+    const user = row?.user, bytes = row?.bytes;
+    if (typeof user !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(user) || seen.has(user)
+      || !Number.isSafeInteger(bytes) || bytes < 0) return;
+    seen.add(user);
+    if (user !== 'mindw') rows.push({user, bytes});
+  }
+  rows.sort((a,b) => b.bytes - a.bytes || (a.user < b.user ? -1 : a.user > b.user ? 1 : 0));
+  return {measured_at, rows: rows.slice(0, 3)};
+}
 function validateNode(payload) {
   if (typeof payload.server_name !== 'string' || !payload.server_name.trim() || payload.server_name.length > 128
     || !Array.isArray(payload.gpus) || payload.gpus.length > 256) throw new Error('server_name and gpus are required');
   const clean = {server_name: payload.server_name.trim()};
+  if (payload.storage_rankings && ['devbox','server2','ubuntu','server4'].includes(clean.server_name)) {
+    for (const key of ['main','data']) {
+      const ranking = diskRanking(payload.storage_rankings[key]);
+      if (ranking) (clean.storage_rankings ??= {})[key] = ranking;
+    }
+  }
   for (const key of ['cpu_percent','ram_percent','ram_total_gb','ram_used_gb',
     'total_disk_gb','used_disk_gb','free_disk_gb','disk_percent',
     'total_subdisk_gb','used_subdisk_gb','free_subdisk_gb','subdisk_percent']) clean[key] = number(payload[key]);

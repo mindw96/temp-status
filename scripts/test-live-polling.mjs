@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
-const source = await Promise.all(['lab-users.js', 'app.js', 'gpu-jobs.js', 'live.js'].map(name =>
+const source = await Promise.all(['lab-users.js', 'app.js', 'gpu-jobs.js', 'live.js', 'storage.js'].map(name =>
   readFile(new URL(`../public/${name}`, import.meta.url), 'utf8')));
 const page = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 assert.match(page, /href="\/polling\.css"/);
@@ -749,6 +749,39 @@ for (const selector of ['#node-grid', '#dialog-content']) {
   assert.match(html, /data-risk="Critical".*aria-label="Critical: low disk space"/);
 }
 assert.match(visibleText(storage.element('#dialog-content').innerHTML), /1655 GiB used · 1759 GiB total capacity/);
+// Storage ranks local accounts before taking three. The admin still occupies disk space.
+const ranked = browser();
+await flush();
+const rankedMarkup = expression => {
+  ranked.evaluate(`${expression}; renderLiveDialog();`);
+  return ranked.element('#stbody').innerHTML;
+};
+const rankedCard = rankedMarkup(`
+  const diskReport = nodes[0].raw;
+  Object.assign(diskReport, {
+    subdisk_path: '/data', total_subdisk_gb: 105, used_subdisk_gb: 80, free_subdisk_gb: 20,
+    storage_rankings: {data: {measured_at: Date.now(), rows:
+      [['delta', 1], ['mindw', 35], ['alpha', 20], ['gamma', 5], ['beta', 10]]
+        .map(([user, gib]) => ({user, bytes:gib * 1024 ** 3}))}}
+  });
+  nodes.push({id:'BARO4',isCloud:true,raw:diskReport});
+  Object.assign($('#detail-dialog'), {open:true,dataset:{view:'storage'}});
+`);
+assert.equal(rankedCard.match(/class="stcard"/g).length, 4);
+assert.doesNotMatch(rankedCard, /mindw|BARO|delta/);
+assert.match(visibleText(rankedCard), /1 alpha 20 GiB 20.0% 2 beta 10 GiB 10.0% 3 gamma 5 GiB 5.0% Measured .* KST/);
+assert.match(rankedCard, /stkey3" style="flex:45"/);
+assert.match(rankedCard, /stkey4" style="flex:20"/);
+assert.equal(rankedCard.match(/Ranking unavailable/g).length, 3);
+const changedDisk = rankedMarkup('diskReport.used_subdisk_gb = 30');
+assert.match(changedDisk, /Disk usage changed/);
+assert.doesNotMatch(changedDisk, /stkey0" style=/);
+assert.match(rankedMarkup('diskReport.used_subdisk_gb = 80; nodes[0].stale = true'), /Stale · .* KST/);
+assert.match(rankedMarkup('nodes[0].stale = false; diskReport.storage_rankings.data.measured_at -= 5400000'), /Stale · .* KST/);
+assert.match(rankedMarkup('diskReport.storage_rankings.data.rows = []'), /No eligible users/);
+assert.doesNotMatch(rankedMarkup("diskReport.storage_rankings.data.rows = [{user:'<script>',bytes:1}]"), /<script>|ststamp/);
+assert.equal(ranked.requests.length, 1);
+
 const markup = raw => storage.evaluate(`storageMarkup({raw:${JSON.stringify(raw)}, stale:false})`);
 assert.match(visibleText(markup({total_disk_gb:100, used_disk_gb:100, free_disk_gb:0})), /100% used · 0 GiB free/);
 assert.match(markup({total_disk_gb:100, used_disk_gb:0, free_disk_gb:95}), /aria-valuenow="0"/);

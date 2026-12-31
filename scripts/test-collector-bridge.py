@@ -381,6 +381,48 @@ assert lab_payload['subdisk_path'] == '/mnt/raid5'
 assert lab_payload['free_disk_gb'] == 15
 assert lab_payload['free_subdisk_gb'] == 0
 
+# A bad optional cache must not stop normal node reporting or leak raw records.
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / 'rankings.json'
+    measured = 1700000000000
+    rows = [{'user': u, 'bytes': n, 'path': 'private'} for u,n in
+            [('mindw', 50), ('zuchi', 30), ('kimjh', 30), ('leesh', 10), ('anu', 20)]]
+    empty = {'measured_at': measured, 'rows': []}
+    raw = {'main': empty, 'data': dict(empty, rows=rows), 'hidden': 'private'}
+    expected = {'main': empty, 'data': dict(empty, rows=[
+        {'user': 'kimjh', 'bytes': 30}, {'user': 'zuchi', 'bytes': 30}, {'user': 'anu', 'bytes': 20}])}
+    module = SimpleNamespace(build_payload=lambda: {'server_name': 'ubuntu', 'gpus': [1]})
+    bridge.install_storage_reporting(module, 'node')
+    unranked = {'server_name': 'ubuntu', 'gpus': [1]}
+    fstat = os.fstat
+    def as_root(fd):
+        st = fstat(fd)
+        return SimpleNamespace(st_uid=0, st_mode=st.st_mode, st_size=st.st_size)
+    with patch.object(bridge, 'STORAGE_RANKINGS', path), patch.object(os, 'fstat', as_root):
+        assert module.build_payload() == unranked
+        path.write_text(json.dumps(raw))
+        path.chmod(0o640)
+        assert module.build_payload() == dict(unranked, storage_rankings=expected)
+        with patch.object(os, 'fstat', return_value=SimpleNamespace(st_mode=0o100644, st_uid=1000)):
+            assert module.build_payload() == unranked
+        path.chmod(0o660)
+        assert module.build_payload() == unranked
+        path.chmod(0o644)
+        for invalid in [rows + [rows[2]], [{'user': 'a', 'bytes': True}], [{'user': '../private', 'bytes': 2}]]:
+            path.write_text(json.dumps(dict(raw, data=dict(empty, rows=invalid))))
+            assert module.build_payload()['storage_rankings'] == {'main': empty}
+        for body in ['{broken', json.dumps(raw) + ' ' * 16384]:
+            path.write_text(body)
+            assert module.build_payload() == unranked
+        path.unlink()
+        link = Path(directory) / 'source'
+        link.write_text(json.dumps(raw))
+        path.symlink_to(link)
+        assert module.build_payload() == unranked
+        path.unlink()
+        os.mkfifo(path)
+        assert module.build_payload() == unranked
+
 # The cloud source omits free space. Sample all disk fields together so the free
 # capacity does not accidentally include reserved blocks (100 - 80 != 15).
 cloud = SimpleNamespace(DISK_PATH='/home', build_payload=lambda: {

@@ -264,6 +264,24 @@ python collector_bridge.py slurm --config /secure/path/lattice.json --once
 
 연구실 에이전트가 이미 전송하는 `psutil.disk_usage(...).free`는 유지합니다. 클라우드 브리지는 `shutil.disk_usage(...).free`를 사용합니다. Linux에서 이 값은 일반 사용자가 사용할 수 있는 블록(`f_bavail`)을 사용하며, 디스크 조회가 실패하면 해당 용량을 `null`로 전송합니다.
 
+### Storage 팝업과 시간별 집계
+
+`Rule` 옆의 `Storage`(모바일에서는 더보기)를 열면 Server 1~4의 디스크별 상위 3명이 표시됩니다. Data disk가 기본입니다. 각 카드의 사용량과 여유 공간은 기존 노드 보고를 따르고, 사용자별 집계 시각은 별도로 표시합니다. 90분 이상 지난 순위는 Stale로 표시합니다. 이때나 순위 합이 현재 사용 공간보다 클 때는 사용자별 그래프와 비율을 숨깁니다.
+
+- 메인 디스크는 `/home/<계정>`, 데이터 디스크는 위 표의 추가 파일시스템 바로 아래에 있는 연구실 계정 폴더를 집계합니다. 계정 목록은 `storage_rankings.py`의 `USERS`에서 관리합니다. 파일 소유자와 폴더의 사용자가 다를 수 있습니다.
+- `mindw`는 스캔과 순위에서 제외합니다. 관리자가 사용한 공간과 시스템 파일 등은 Other used에 포함됩니다. NAS와 하위 마운트, 심볼릭 링크를 따라가지 않습니다. 동일 디스크의 하드 링크는 정렬된 폴더 순서에서 처음 만날 때만 집계합니다.
+- 서버별 전용 타이머가 매시간 한 번씩 무작위로 최대 2분을 분산해 시작합니다. 한 번에 디스크 하나를 읽습니다. CPU는 한 코어의 10%, 메모리는 192 MiB로 제한합니다. I/O 대기 또는 디스크 사용 시간이 높아지면 해당 집계 프로세스만 일시 중단합니다. 디스크별 25분 한도를 넘기거나 집계에 실패하면 직전 정상 값을 유지합니다.
+- 읽기 전용 바인드 경로를 사용합니다. 집계기에는 네트워크나 보고 토큰이 없습니다. 노드 브리지가 `/var/lib/nlp-status-storage/rankings.json`에서 읽은 상위 사용자명과 사용 바이트, 집계 시각만 기존 보고에 첨부합니다. 공개 대시보드에서는 이 값도 공개됩니다. 팝업을 열어도 추가 스캔이나 API 요청이 발생하지 않습니다.
+
+관리자 Mac에서 최신 노드 브리지를 적용한 후 아래 명령으로 검사 및 설치합니다. 선택적으로 `Server1` 등의 SSH 별칭을 뒤에 추가하면 해당 서버에만 적용합니다. 비밀번호는 각 SSH 터미널에 입력합니다.
+
+```bash
+python3 scripts/install-storage.py --check
+python3 scripts/install-storage.py
+```
+
+서버에서 `systemctl list-timers nlp-status-storage.timer`와 `sudo journalctl -u nlp-status-storage.service -n 15`로 동작을 확인합니다. 중단하려면 `sudo systemctl disable --now nlp-status-storage.timer` 후 `sudo systemctl stop nlp-status-storage.service`를 실행합니다. 중단 시에도 마지막 캐시는 유지됩니다. 공개 순위까지 없애려면 집계 중단 후 서버에서 `sudo mv /var/lib/nlp-status-storage/rankings.json /var/lib/nlp-status-storage/rankings.disabled`로 캐시를 보관합니다.
+
 ## BARO 대여 서버
 
 2026-12-29부터 BARO4(4장), BARO2(2장)를 별도 클라우드 카드로 표시합니다. 같은 호스트명을 사용하므로 보고 시 이름을 명시합니다. CPU와 RAM은 호스트 실측치이며, GPU별로 NVIDIA 연산 프로세스가 관찰된 사용자와 개수, UTIL, VRAM을 보여줍니다. 두 서버 모두 `/`의 여유 공간을 보고합니다. GPU UUID와 PID는 수집기 내부에서만 사용하며, 명령행과 SSH 접속 정보는 보내지 않습니다. Slurm 및 Rule 집계에 포함되지 않습니다.

@@ -3,7 +3,7 @@ export const STATIC_ASSETS = new Set([
   '/index.html', '/design-system.css', '/styles.css', '/polling.css', '/design-classic.css',
   '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png',
   '/theme.js', '/install.js', '/motion.css', '/motion.js', '/lab-users.js', '/app.js', '/gpu-jobs.js', '/live.js',
-  '/compact.css', '/mobile.css', '/mobile.js',
+  '/compact.css', '/mobile.css', '/mobile.js', '/storage.css', '/storage.js',
   '/sbatch-rankings.js', '/sbatch-rankings.css', '/a100.html', '/a100.css', '/a100.js'
 ]);
 

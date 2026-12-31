@@ -5,7 +5,7 @@
   const more = document.getElementById('mobile-more');
   const actions = document.getElementById('mobile-actions');
   const refresh = document.getElementById('retry-live');
-  const [groups, rules, theme, design, install] = ['show-groups', 'show-rules', 'theme-toggle', 'design-toggle', 'install-app']
+  const [groups, rules, storage, theme, design, install] = ['show-groups', 'show-rules', 'storage-open', 'theme-toggle', 'design-toggle', 'install-app']
     .map(id => document.getElementById(id));
 
   function showActions(open) {
@@ -19,14 +19,14 @@
     showActions(false);
     more.hidden = !mobile.matches;
     if (mobile.matches) {
-      actions.append(groups, rules, theme, design);
+      actions.append(groups, rules, storage, theme, design);
       if (install) actions.append(install);
       if (actions.contains(focus)) more.focus();
     } else {
-      refresh.before(groups, rules);
+      refresh.before(groups, rules, storage);
       refresh.after(theme, design);
       if (install) document.querySelector('.install-line').append(install);
-      if (focus === more || [groups, rules, theme, design, install].includes(focus)) groups.focus();
+      if (focus === more || [groups, rules, storage, theme, design, install].includes(focus)) groups.focus();
     }
   }
 

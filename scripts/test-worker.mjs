@@ -350,6 +350,31 @@ for (const message of ['D1_ERROR: query exceeded execution time limit','D1_ERROR
   assert.deepEqual(await response.json(),{error:'storage_unavailable'});
   assert.equal(response.headers.get('Retry-After'),null);
 }
+// An older cached ranking keeps its own timestamp. Drop private fields and
+// optional malformed disks without affecting the node or the other disk.
+{
+  const measured_at = 1700000000000;
+  const rows = [['mindw',50],['zuchi',30],['kimjh',30],['leesh',10],['anu',20]]
+    .map(([user,bytes])=>({user,bytes,path:'private'}));
+  const empty = {measured_at,rows:[]};
+  const raw = {main:empty,data:{measured_at,rows,hidden:'private'},private:'secret'};
+  const expected = {main:empty,data:{measured_at,rows:[
+    {user:'kimjh',bytes:30},{user:'zuchi',bytes:30},{user:'anu',bytes:20}]}};
+  async function report(server_name, storage_rankings) {
+    assert.equal((await call('/api/report/node','POST',{...node,server_name,storage_rankings},reportHeaders)).status,200);
+    const stored = (await readMain()).nodes.find(n=>n.data.server_name===server_name).data;
+    assert.equal(stored.gpus.length,node.gpus.length);
+    return stored.storage_rankings;
+  }
+  for (const name of ['devbox','server2','ubuntu','server4']) assert.deepEqual(await report(name,raw),expected);
+  assert.equal(await report('unit-node',raw),undefined);
+  for (const data of [null,{measured_at,rows:[...rows,rows[2]]},{measured_at:Date.now()+120000,rows},
+    {measured_at:1700000000,rows},{measured_at,rows:[{user:'../private',bytes:2}]},
+    ...[-1,1.5,true,Number.MAX_SAFE_INTEGER+1].map(bytes=>({measured_at,rows:[{user:'anu',bytes}]}))]) {
+    assert.deepEqual(await report('devbox',{main:empty,data}),{main:empty});
+  }
+  assert.equal(await report('devbox',undefined),undefined);
+}
 assert.deepEqual(DB.raw.prepare('SELECT * FROM gpu_history').all(),oldHistory);
 assert.ok(queries.every(sql=>/\breports\b/.test(sql)));
 

@@ -22,7 +22,7 @@ const button = () => Object.assign(new EventTarget(), {
 });
 const more = button(), actions = button(), refresh = button(), installLine = button();
 const header = {'mobile-more': more, 'mobile-actions': actions, 'retry-live': refresh};
-for (const id of ['show-groups','show-rules','theme-toggle','design-toggle','install-app']) header[id] = button();
+for (const id of ['show-groups','show-rules','storage-open','theme-toggle','design-toggle','install-app']) header[id] = button();
 const desktop = button();
 refresh.before = refresh.after = (...buttons) => desktop.append(...buttons);
 const document = Object.assign(new EventTarget(), {
@@ -57,7 +57,7 @@ assert.ok(!servers[0].button);
 resize(true);
 assert.equal(more.hidden, false);
 assert.ok(actions.hidden);
-for (const id of ['show-groups','show-rules','theme-toggle','design-toggle','install-app']) assert.ok(actions.contains(header[id]));
+for (const id of ['show-groups','show-rules','storage-open','theme-toggle','design-toggle','install-app']) assert.ok(actions.contains(header[id]));
 more.dispatchEvent(new Event('click'));
 assert.equal(more['aria-expanded'], 'true');
 assert.equal(actions.hidden, false);
@@ -72,6 +72,7 @@ header['show-rules'].focus();
 resize(false);
 assert.ok(actions.hidden && more.hidden);
 assert.ok(desktop.contains(header['show-rules']));
+assert.ok(desktop.contains(header['storage-open']));
 assert.ok(installLine.contains(header['install-app']));
 assert.ok(desktop.contains(document.activeElement));
 resize(true);

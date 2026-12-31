@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 
 MAX_FUN_JOBS = 1000
 MAX_FUN_JOBS_BYTES = 2 * 1024 * 1024
+STORAGE_RANKINGS = "/var/lib/nlp-status-storage/rankings.json"
 
 
 def fun_job_pattern(job_id):
@@ -724,6 +725,46 @@ def install_gpu_rules(module, kind):
     module.build_payload = build_payload
 
 
+def _disk_ranking(disk):
+    if not isinstance(disk, dict):
+        return None
+    at, rows = disk.get("measured_at"), disk.get("rows")
+    if (type(at) is not int or not 10**12 <= at <= time.time() * 1000 + 60000
+            or not isinstance(rows, list) or len(rows) > 128):
+        return None
+    users = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        user, size = row.get("user"), row.get("bytes")
+        if (not isinstance(user, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", user)
+                or user in users or type(size) is not int or not 0 <= size < 2**53):
+            return None
+        users[user] = size
+    users.pop("mindw", None)
+    top = sorted(users, key=lambda user: (-users[user], user))[:3]
+    return {"measured_at": at, "rows": [{"user": user, "bytes": users[user]} for user in top]}
+
+
+def _storage_rankings():
+    # The node reporter only reads a small local cache, never the user directories.
+    try:
+        fd = os.open(STORAGE_RANKINGS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                    or info.st_mode & 0o022 or info.st_size > 16384):
+                return {}
+            raw = stream.read(16385)
+        data = json.loads(raw) if len(raw) <= 16384 else None
+        if isinstance(data, dict):
+            return {disk: value for disk in ("main", "data")
+                    if (value := _disk_ranking(data.get(disk))) is not None}
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
 def install_storage_reporting(module, kind):
     """Attach monitored paths and cloud free space without editing source agents."""
     if kind not in ("node", "cloud-gpu"):
@@ -734,6 +775,7 @@ def install_storage_reporting(module, kind):
         payload = original_build_payload()
         if not isinstance(payload, dict):
             return payload
+        payload.pop("storage_rankings", None)
         if kind == "node":
             # Preserve the original psutil readings, including available space.
             for field, attribute in (("disk_path", "DISK_PATH"),
@@ -741,6 +783,10 @@ def install_storage_reporting(module, kind):
                 path = getattr(module, attribute, None)
                 if isinstance(path, str) and path:
                     payload[field] = path
+            if payload.get("server_name") in ("devbox", "server2", "ubuntu", "server4"):
+                rankings = _storage_rankings()
+                if rankings:
+                    payload["storage_rankings"] = rankings
             return payload
 
         system = payload.get("system")

@@ -1,0 +1,97 @@
+@media(min-width:1280px) and (max-width:1439px){
+ #overview .page-heading {gap:12px}
+ #overview .heading-controls {gap:8px}
+ #overview .header-action {padding-inline:10px;gap:6px}
+ #overview #install-app span {display:none}
+}
+#detail-dialog[data-view=storage] {
+  --ink-muted: #606977; --tile:#fff; --edge: #e2e5ea;
+  --a:#306ada; --b:#26a09b; --c:#a28ae1; --other:#c7cdd8; --free:#edf0f4;
+  width:min(830px,calc(100vw - 32px)); max-width:unset;
+  --dialog-padding:18px; padding:var(--dialog-padding) 26px 21px; font-size:14px; font-variant-numeric:tabular-nums;
+  --stpopup:#fafbfc;background:var(--overlay-bg,var(--stpopup));
+}
+[data-theme=dark] #detail-dialog[data-view=storage] {
+  --ink-muted:#b3bed2; --tile:#1c2031; --edge:#353b51;
+  --a:#729fff;--b:#4bc1b7;--c:#bd9ffa;--other:#526077;--free:#303749;
+  --stpopup:#121523;background:var(--overlay-bg,var(--stpopup));
+}
+[data-design-version=classic] #detail-dialog[data-view=storage] {
+  --tile:var(--overlay-card); --edge:var(--glass-border); --ink-muted:var(--overlay-muted);
+}
+#detail-dialog[data-view=storage] .dialog-head {margin-bottom:0; padding-bottom:5px; gap:10px; background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none}
+#detail-dialog[data-view=storage] .eyebrow {display:flex;flex:auto;gap:8px;align-items:center;color:var(--ink-muted);font-size:10px;letter-spacing:.095em;font-weight:600}
+#detail-dialog[data-view=storage] #close-dialog {color:var(--text-secondary);background:var(--pill-bg);min-width:31px;min-height:31px;padding:0}
+#detail-dialog[data-view=storage] #close-dialog svg {width:17px;height:17px}
+#detail-dialog[data-view=storage] #close-dialog:hover {background:var(--meter-track)}
+.stheader,.sttabs,.stfooter,.stfooter span,.stname,.stlegend,.stlegend span,.sttotal {display:flex;align-items:center}
+.stheader,.stfooter,.sttotal {justify-content:space-between}
+.stheader {gap:14px;margin:6px 0 20px}
+.stheader #dialog-title {line-height:1.18;letter-spacing:-.03em;font-size:28px;margin:0 0 6px;font-weight:600}
+.stheader p {font-size:13px;color:var(--ink-muted)}
+.sttabs {border-radius:11px;padding:3px;gap:2px;background:var(--pill-bg);font-size:13px;color:var(--ink-muted);font-weight:500;white-space:nowrap}
+.sttabs button {display:grid;place-items:center;padding:0 14px;border-radius:8px;min-height:32px}
+.sttabs button:hover {color:var(--text-primary)}
+.sttabs button[aria-pressed=true] {background:var(--tile);color:var(--text-primary);box-shadow:0 1px 4px var(--glass-shadow-deep)}
+[data-theme=dark] .sttabs button[aria-pressed=true] {background:#41495f}
+.stgrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.stcard {background:var(--tile);border:1px solid var(--edge);border-radius:15px;box-shadow:0 2px 5px rgb(20 33 58/.025);padding:17px 18px 13px}
+.stname {gap:5px 9px;flex-wrap:wrap;line-height:1.5}
+.stname h3 {font-size:16px;font-weight:600;letter-spacing:-.02em;white-space:nowrap}
+.stpath,.sttotal,.stpct {font-size:12px;color:var(--ink-muted);font-weight:400}
+.st-used {font-size:13px;font-weight:500;color:var(--text-secondary);white-space:nowrap;margin-left:auto}
+.st-used.is-warning,.ststamp.is-warning {color:var(--pending-text);font-weight:600}
+.st-used.is-warning::before {content:'';display:inline-block;background:#ec902c;width:6px;height:6px;border-radius:100%;margin:0 6px 2px 0}
+.stbar {height:9px;display:flex;gap:2px;overflow:hidden;border-radius:5px;margin-top:12px}
+.stkey0 {background:var(--a)} .stkey1 {background:var(--b)} .stkey2 {background:var(--c)} .stkey3 {background:var(--other)} .stkey4 {background:var(--free)}
+.sttotal {margin-top:7px}
+.sttotal small {font-size:inherit}
+.stcard ol {min-height:102px;margin:12px 0 0;padding:8px 0 0;list-style:none;border-top:1px solid var(--divider)}
+.stcard li {display:grid;grid-template-columns:8px 13px minmax(0,1fr) auto 49px;gap:8px;align-items:center;min-height:31px;font-size:14px}
+.stmarker {height:8px;width:8px;border-radius:50%;display:inline-block}
+.strank {color:var(--ink-muted);font-size:12px;text-align:center}
+.stamt,.stpct {text-align:right;white-space:nowrap}
+.stamt {font-weight:500;font-size:14px}
+.stamt small {font-size:12px;font-weight:400;color:var(--ink-muted)}
+#stbody b {font-weight:500;overflow-wrap:anywhere}
+.stlegend {justify-content:center;margin:17px auto;gap:22px;font-size:12px;color:var(--ink-muted)}
+.stlegend span {gap:6px;white-space:nowrap}
+.stlegend .stkey4 {box-shadow:inset 0 0 0 1px var(--control-border)}
+.stfooter {border-top:1px solid var(--divider);padding-top:15px;font-size:12px;color:var(--ink-muted)}
+.stfooter span {gap:6px}
+.stfooter svg {width:14px;height:14px}
+@media(max-width:740px){
+ #detail-dialog[data-view=storage] {--dialog-padding:10px;padding:10px 16px 17px;width:calc(100vw - 20px);max-height:calc(100dvh - 22px);border-radius:18px}
+ #detail-dialog[data-view=storage] .dialog-head {padding-block:8px;top:-10px;background:var(--overlay-bg,var(--stpopup));backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);margin-top:-8px;margin-bottom:0}
+ #detail-dialog[data-view=storage] #close-dialog {min-width:44px;min-height:44px}
+ .stheader {align-items:stretch;flex-direction:column;margin-top:2px;margin-bottom:13px}
+ .stheader #dialog-title {font-size:25px}
+ .sttabs button {min-width:44px;min-height:44px;flex:auto;padding:0 5px}
+ .stgrid {grid-template-columns:1fr;gap:12px}
+ .stcard {padding:15px 16px 11px}
+ .stlegend {gap:13px;flex-wrap:wrap;font-size:11px}
+ .stfooter {gap:5px;flex-wrap:wrap;justify-content:center;font-size:11px}
+}
+@media(max-width:370px) {
+ #detail-dialog[data-view=storage] {padding-inline:11px}
+ .stcard {padding-inline:11px}
+ .stcard li {gap:5px}
+ .stname {gap:5px}
+ .stname h3 {font-size:15px}
+ .sttotal,.stpath,.st-used {font-size:11px}
+ .stlegend {gap:10px}
+ .sttabs {font-size:12px}
+}
+
+#detail-dialog[data-view=storage] #dialog-title:focus {outline:none}
+.stmissing {display:grid;gap:4px;color:var(--ink-muted);font-size:12px}
+.stcard .stmissing {margin-top:12px;padding-top:8px;min-height:102px;align-content:center;border-top:1px solid var(--divider)}
+@media (min-width:741px) and (max-height:800px){
+ #detail-dialog[data-view=storage] {--dialog-padding:12px;padding-bottom:14px}
+ .stcard {padding-block:10px 7px}
+ .stheader {margin:4px 0 14px}
+ .stlegend {margin-block:11px}
+ .stfooter {padding-top:10px}
+}
+.ststamp {font-size:11px;color:var(--ink-muted);margin-top:6px}
+.stpath {overflow-wrap:anywhere;min-width:0}
