@@ -151,7 +151,13 @@ def scan_window(timestamp_ms):
 
 
 def main():
-    previous = previous_results(CACHE)
+    # Consume an explicit refresh once. Keep the published cache intact during the scan.
+    try:
+        CACHE.with_name("scan-now").unlink()
+    except FileNotFoundError:
+        previous = previous_results(CACHE)
+    else:
+        previous = {}
     window = scan_window(time.time_ns() // 1_000_000)
     for key in ("main", "data"):
         # A restart within the same KST window only retries incomplete disks.

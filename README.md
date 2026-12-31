@@ -284,6 +284,8 @@ python3 scripts/install-storage.py
 
 서버에서 `systemctl list-timers nlp-status-storage.timer`와 `sudo journalctl -u nlp-status-storage.service -n 15`로 동작을 확인합니다. 중단하려면 `sudo systemctl disable --now nlp-status-storage.timer` 후 `sudo systemctl stop nlp-status-storage.service`를 실행합니다. 중단 시에도 마지막 캐시는 유지됩니다. 공개 순위까지 없애려면 집계 중단 후 서버에서 `sudo mv /var/lib/nlp-status-storage/rankings.json /var/lib/nlp-status-storage/rankings.disabled`로 캐시를 보관합니다.
 
+예약과 별도로 두 디스크를 지금 한 번 다시 집계하려면 Mac에서 `python3 scripts/install-storage.py --run-now`를 실행합니다. 이 옵션은 설치 후 저장공간 집계기만 다시 시작합니다. 진행 중이던 집계는 처음부터 다시 하고, 디스크별로 새 결과가 완성될 때까지 기존 순위를 유지합니다.
+
 ## BARO 대여 서버
 
 2026-12-29부터 BARO4(4장), BARO2(2장)를 별도 클라우드 카드로 표시합니다. 같은 호스트명을 사용하므로 보고 시 이름을 명시합니다. CPU와 RAM은 호스트 실측치이며, GPU별로 NVIDIA 연산 프로세스가 관찰된 사용자와 개수, UTIL, VRAM을 보여줍니다. 두 서버 모두 `/`의 여유 공간을 보고합니다. GPU UUID와 PID는 수집기 내부에서만 사용하며, 명령행과 SSH 접속 정보는 보내지 않습니다. Slurm 및 Rule 집계에 포함되지 않습니다.

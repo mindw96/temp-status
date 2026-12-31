@@ -61,9 +61,17 @@ with tempfile.TemporaryDirectory() as work:
     assert json.loads(cache.read_bytes())["data"] == data
     assert cache.stat().st_mode & 0o777 == 0o640
     with patch.object(storage, "CACHE", cache), patch.object(storage, "local_folders") as enumerate_folders, \
-            patch.object(storage.time, "time_ns", return_value=data["measured_at"] * 1_000_000):
+            patch.object(storage.time, "time_ns", return_value=data["measured_at"] * 1_000_000), \
+            patch.object(storage, "collect", return_value=rows), patch.object(storage, "publish") as publish:
         storage.main()
         enumerate_folders.assert_not_called()
+        saved = cache.read_bytes()
+        cache.with_name("scan-now").touch()
+        storage.main()
+        assert [call.args[1] for call in publish.call_args_list] == ["main", "data"]
+        assert cache.read_bytes() == saved
+        storage.main()
+        assert publish.call_count == 2
     # Initial quiet period, pressure spike, quiet recovery. Only du may be signalled.
     proc = Mock(returncode=0)
     proc.wait.side_effect = [subprocess.TimeoutExpired("du",1), 0, 0]
