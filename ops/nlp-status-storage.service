@@ -30,5 +30,5 @@ MemoryHigh=4G
 MemoryMax=8G
 MemorySwapMax=0
 TasksMax=8
-TimeoutStartSec=52min
+TimeoutStartSec=2h
 ExecStart=/usr/bin/python3 -I -B -u /usr/local/lib/nlp-status-storage/storage_rankings.py

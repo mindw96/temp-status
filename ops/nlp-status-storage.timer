@@ -1,10 +1,9 @@
 [Unit]
-Description=Refresh local folder usage hourly
+Description=Refresh local folder usage at midnight and noon KST
 
 [Timer]
-OnCalendar=hourly
-RandomizedDelaySec=120
-AccuracySec=10s
+OnCalendar=*-*-* 00,12:00:00 Asia/Seoul
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target

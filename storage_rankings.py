@@ -1,4 +1,4 @@
-"""One hourly pass over isolated local lab folders. No network or Slurm access."""
+"""Scan isolated local lab folders at midnight and noon KST. No network or Slurm access."""
 import json
 import os
 from pathlib import Path
@@ -87,7 +87,8 @@ def collect(root, folders):
     device = root.stat().st_dev
     disk_stat = Path(f"/sys/dev/block/{os.major(device)}:{os.minor(device)}/stat")
     previous = io_sample(disk_stat)
-    deadline = previous[0] + 25 * 60
+    # The larger data volume needs room for pauses under training I/O.
+    deadline = previous[0] + (90 if root.name == "data" else 25) * 60
     process = None
     paused = True
     quiet = 0
@@ -146,13 +147,19 @@ def publish(path, key, rows):
     os.replace(stream.name, path)
 
 
+def scan_window(timestamp_ms):
+    # Unix time is UTC. The timer's half-day boundaries are in Korea (UTC+9).
+    return (timestamp_ms + 9 * 3_600_000) // (12 * 3_600_000)
+
+
 def main():
     previous = previous_results(CACHE)
+    window = scan_window(time.time_ns() // 1_000_000)
     for key in ("main", "data"):
-        # Do not rescan a successful disk when the service is restarted within the hour.
+        # A restart within the same KST window only retries incomplete disks.
         saved = previous.get(key)
         if (isinstance(saved, dict) and type(saved.get("measured_at")) is int
-                and saved["measured_at"] // 3_600_000 == int(time.time()) // 3600):
+                and scan_window(saved["measured_at"]) == window):
             continue
         start = time.monotonic()
         try:

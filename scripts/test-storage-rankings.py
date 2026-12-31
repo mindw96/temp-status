@@ -4,11 +4,17 @@ import signal
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import storage_rankings as storage
+
+for boundary in ("2027-01-01T00:00:00+09:00", "2027-01-01T12:00:00+09:00"):
+    start = int(datetime.fromisoformat(boundary).timestamp() * 1000)
+    assert storage.scan_window(start - 1) + 1 == storage.scan_window(start)
+    assert storage.scan_window(start) == storage.scan_window(start + 12 * 3_600_000 - 1)
 
 assert "mindw" not in storage.USERS
 raw = b"99\t./mindw\0" + b"40\t./zoe\0" + b"40\t./kim\0" + b"10\t./lee\0" + b"8\t./park\0" + b"197\t.\0"
@@ -55,7 +61,7 @@ with tempfile.TemporaryDirectory() as work:
     assert json.loads(cache.read_bytes())["data"] == data
     assert cache.stat().st_mode & 0o777 == 0o640
     with patch.object(storage, "CACHE", cache), patch.object(storage, "local_folders") as enumerate_folders, \
-            patch.object(storage.time, "time", return_value=data["measured_at"] / 1000):
+            patch.object(storage.time, "time_ns", return_value=data["measured_at"] * 1_000_000):
         storage.main()
         enumerate_folders.assert_not_called()
     # Initial quiet period, pressure spike, quiet recovery. Only du may be signalled.
@@ -70,5 +76,18 @@ with tempfile.TemporaryDirectory() as work:
         assert [args[0][0] for args in proc.send_signal.call_args_list] == [signal.SIGSTOP, signal.SIGCONT]
     assert storage.busy((1,0,0),(2,0,800),False)
     assert not storage.busy((1,0,0),(2,0,5),True)
+    # Both clocks include time spent waiting for the disk to become quiet.
+    for name, minutes in (("main", 25), ("data", 90)):
+        disk = Path(work) / name
+        disk.mkdir(exist_ok=True)
+        with patch.object(storage, "io_sample", side_effect=[(0,0,0), (1,0,900)]) as sample, \
+                patch.object(storage.time, "monotonic", side_effect=[minutes*60-1, minutes*60]), \
+                patch.object(storage.time, "sleep"):
+            try:
+                storage.collect(disk, users)
+            except TimeoutError:
+                assert sample.call_count == 2
+            else:
+                raise AssertionError("Disk scan did not time out")
 
 print("Storage mount, pause, exclusion, sorting and atomic publication checks passed.")

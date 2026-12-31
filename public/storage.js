@@ -22,10 +22,11 @@ const renderStorageCards = (() => {
       && new Set(measured.rows.map(row => row.user)).size === measured.rows.length;
     const top = complete ? measured.rows.filter(r => r.user !== 'mindw')
       .sort((a,b) => b.bytes - a.bytes || (a.user < b.user ? -1 : a.user > b.user ? 1 : 0)).slice(0,3) : [];
-    const stale = complete && (node.stale || serverNow() - at >= 90 * 60000);
+    // Allow the next 12-hour run to finish within the service's two-hour limit.
+    const stale = complete && (node.stale || serverNow() - at >= 14 * 3600000);
     const sizes = top.map(row => row.bytes / 1024 ** 3);
     const ranked = sizes.reduce((sum, v) => sum + v, 0);
-    // A newer disk reading can reflect files removed since the hourly scan.
+    // A newer disk reading can reflect files removed since the last scan.
     const conflict = Number.isFinite(value) && ranked > used + 0.05;
     const showShares = Number.isFinite(value) && !stale && !conflict;
     const segments = showShares ? [sizes[0], sizes[1], sizes[2], Math.max(0, used - ranked), free]
@@ -69,7 +70,7 @@ const renderStorageCards = (() => {
       </div></div>
       <div id="stbody" class="stgrid" aria-live="polite"></div>
       <div class="stlegend">${legend}</div>
-      <footer class="stfooter"><span>${icon('clock')} Hourly rankings</span><span>Local folders only · NAS excluded</span></footer>`,
+      <footer class="stfooter"><span>${icon('clock')} Scans at 00:00 and 12:00 KST</span><span>Local folders only · NAS excluded</span></footer>`,
     'DISK USAGE', 'storage');
     const buttons = document.querySelectorAll('#dialog-content [data-st]');
     for (const button of buttons) button.addEventListener('click', () => {

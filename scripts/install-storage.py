@@ -1,4 +1,4 @@
-"""From the Mac, validate or install only the hourly lab storage timer via SSH."""
+"""From the Mac, validate or install the midnight and noon KST storage timer via SSH."""
 import argparse
 from pathlib import Path
 import shlex
@@ -32,6 +32,7 @@ trap 'rm -f -- storage_rankings.py nlp-status-storage.service nlp-status-storage
     script += """
 /usr/bin/python3 -IB -c 'compile(open("storage_rankings.py").read(),"storage_rankings.py","exec")'
 systemd-analyze verify ./nlp-status-storage.service ./nlp-status-storage.timer
+systemd-analyze calendar --iterations=2 "$(sed -n 's/^OnCalendar=//p' nlp-status-storage.timer)"
 """
     if check:
         script += 'echo "Preflight OK"\n'
@@ -50,26 +51,15 @@ if test -f "$lib/storage_rankings.py" || test -f "$unit.service" || test -f "$un
   done
   echo "Backup saved in $backup"
 fi
-unchanged=false
-if cmp -s storage_rankings.py "$lib/storage_rankings.py"; then unchanged=true; fi
 install -o root -g root -m 0644 storage_rankings.py "$lib/"
 install -o root -g root -m 0644 nlp-status-storage.service nlp-status-storage.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now nlp-status-storage.timer
-state=$(systemctl show nlp-status-storage.service -p ActiveState --value)
-if "$unchanged" && [[ "$state" == activating || "$state" == active ]]; then
-  # Change cgroup limits in place. Never discard a scan for a limit-only update.
-  group=$(systemctl show nlp-status-storage.service -p ControlGroup --value)
-  if [[ -n "$group" && -r "/sys/fs/cgroup$group/memory.max" ]] && [[ "$(cat "/sys/fs/cgroup$group/memory.max")" != 8589934592 ]]; then
-    mapfile -t limits < <(grep -E '^(MemoryMax|MemoryHigh|CPUQuota)=' nlp-status-storage.service)
-    systemctl set-property --runtime nlp-status-storage.service "${limits[@]}"
-  fi
-  echo "Continuing the current scan."
-else
-  systemctl restart --no-block nlp-status-storage.service
-fi
+# Re-arm only the timer. Never interrupt a scan or start one outside the schedule.
+systemctl enable nlp-status-storage.timer
+systemctl restart nlp-status-storage.timer
 systemctl is-active --quiet nlp-status-storage.timer
-echo "Installed. Low-priority scan scheduled."
+systemctl show nlp-status-storage.timer -p TimersCalendar -p NextElapseUSecRealtime
+echo "Installed. Scans scheduled at 00:00 and 12:00 KST."
 """
     return ("bash -c " if check else "sudo /bin/bash -c ") + shlex.quote(script)
 
