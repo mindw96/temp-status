@@ -14,6 +14,7 @@ def command(host, check, run_now=False):
     # Only the local checkout supplies privileged code. No sudo of files in a shared home.
     script = f"""set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export SYSTEMD_PAGER=cat SYSTEMD_COLORS=0
 umask 077
 test "$(hostname -s)" = {HOSTS[host]}
 mountpoint -q {mount}
@@ -31,11 +32,13 @@ trap 'rm -f -- storage_rankings.py nlp-status-storage.service nlp-status-storage
         script += f"cat > {file.name} <<'STORAGE_EOF'\n{body}\nSTORAGE_EOF\n"
     script += """
 /usr/bin/python3 -IB -c 'compile(open("storage_rankings.py").read(),"storage_rankings.py","exec")'
-systemd-analyze verify ./nlp-status-storage.service ./nlp-status-storage.timer
-systemd-analyze calendar --iterations=2 "$(sed -n 's/^OnCalendar=//p' nlp-status-storage.timer)"
+systemd-analyze --no-pager verify ./nlp-status-storage.service ./nlp-status-storage.timer
 """
     if check:
-        script += 'echo "Preflight OK"\n'
+        script += """
+systemd-analyze --no-pager calendar --iterations=2 "$(sed -n 's/^OnCalendar=//p' nlp-status-storage.timer)"
+echo "Preflight OK"
+"""
     else:
         script += """
 lib=/usr/local/lib/nlp-status-storage
@@ -62,11 +65,10 @@ fi
 systemctl enable nlp-status-storage.timer
 systemctl restart nlp-status-storage.timer
 systemctl is-active --quiet nlp-status-storage.timer
-systemctl show nlp-status-storage.timer -p TimersCalendar -p NextElapseUSecRealtime
+systemctl --no-pager show nlp-status-storage.timer -p NextElapseUSecRealtime
 for key in TimeoutStartUSec RuntimeMaxUSec CPUQuotaPerSecUSec MemoryHigh MemoryMax; do
   value=$(systemctl show nlp-status-storage.service -p "$key" --value)
-  echo "$key=$value"
-  test "$value" = infinity
+  if [[ "$value" != infinity ]]; then echo "Unexpected limit: $key=$value" >&2; exit 1; fi
 done
 echo "Installed. Scans scheduled at 00:00 and 12:00 KST."
 """
