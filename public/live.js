@@ -99,7 +99,11 @@ function normalizeSnapshot(snapshot) {
       const jobRecords = allocationRecords.length ? allocationRecords : observedJobRecords;
       return {index: g.id, uuid: g.uuid, model: g.gpu_name || 'Unknown model', util: showReading && !g.collection_error && util !== null && util >= 0 && util <= 100 ? util : null, memory: memory !== null && memory > 0 ? memory / 1024 : null, memoryUsed: memoryUsed !== null && memoryUsed >= 0 && (memory === null || memoryUsed <= memory) ? memoryUsed / 1024 : null, temp: null, allocated: allocationRecords.length > 0, occupied: allocationRecords.length > 0 || processes.length > 0, gresIndex: g.slurm_gres_index, processes, error: g.collection_error, jobRecords, observedJobRecords, allocationRecords};
     });
-    return {id, isCloud, hasUnknownGpuAllocation, total: gpus.length, allocated: gpus.filter(g => g.allocated).length, state: isCloud ? 'CLOUD' : s?.state?.toUpperCase() || 'UNKNOWN', gpus, cpu: isCloud ? validNumber(raw.cpu_count) : s?.cpus ?? null, cpuAllocated: s?.alloc_cpus ?? null, slurmResources: slurmResources(s), receivedAt: report?.receivedAt, stale, raw, partitions: [], slurmFresh: isCloud ? null : slurmFresh};
+    // Only the six-device GRES layout reserves the first pair for NDMI.
+    const ndmiReserved = id === 'server4' && !isCloud && !stale && gpus.length === 8
+      && !duplicateMapping && mapped.size === 6 && deviceIds.every(i => i >= 0 && i < 6)
+      && ndmiGpuIndices.every(index => gpus.some(g => String(g.index) === index && g.gresIndex == null));
+    return {id, isCloud, ndmiReserved, hasUnknownGpuAllocation, total: gpus.length, allocated: gpus.filter(g => g.allocated).length, state: isCloud ? 'CLOUD' : s?.state?.toUpperCase() || 'UNKNOWN', gpus, cpu: isCloud ? validNumber(raw.cpu_count) : s?.cpus ?? null, cpuAllocated: s?.alloc_cpus ?? null, slurmResources: slurmResources(s), receivedAt: report?.receivedAt, stale, raw, partitions: [], slurmFresh: isCloud ? null : slurmFresh};
   }).sort((a, b) => Number(a.isCloud) - Number(b.isCloud)
     || (a.isCloud ? b.total - a.total : nodeOrder(a.id) - nodeOrder(b.id)));
 }
@@ -197,8 +201,7 @@ function ruleAllocations(node, activeJobs) {
   }
   return counts;
 }
-// The NDMI pair is outside Slurm. Count only cards with verified ownership
-// data and no observed activity. An unallocated card may still be reserved.
+// Count only managed cards with verified ownership data and no observed activity.
 function slurmCapacity(server) {
   if (!server || !fresh(server.receivedAt)) return null;
   const managed = server.gpus.filter(g => !isNdmiSlot(server, g));
@@ -277,7 +280,7 @@ function gpuRulesMarkup(target = '') {
       <tbody translate="no">${rows.join('')}</tbody></table>` : '<p class="dialog-copy">No pool limit reported.</p>';
     return `<section class="research-group${target === node ? ' rule-target' : ''}" data-rule-server="${esc(node)}" tabindex="-1"><div class="research-group-heading"><h3 translate="no">${name}</h3>
       <span class="gpu-rule-capacity">Slurm · ${ruleCapacity(server)}</span></div>
-      ${table}${node === 'server4' ? ndmiActivity(server) : ''}</section>`;
+      ${table}${server?.ndmiReserved ? ndmiActivity(server) : ''}</section>`;
   }).join('')}</div>
   <p class="rules-note rule-key">R&amp;R · RAG &amp; Reasoning &nbsp; / &nbsp; A&amp;D · Agent &amp; Diffusion</p>`;
 }
@@ -310,7 +313,7 @@ function renderLiveDialog() {
 }
 $('#show-rules')?.addEventListener('click', showRules);
 function isNdmiSlot(n, g) {
-  return n.id === 'server4' && ndmiGpuIndices.includes(String(g.index));
+  return n.ndmiReserved && ndmiGpuIndices.includes(String(g.index));
 }
 function hasSlotReport(n, g) {
   return !n.isCloud && !n.stale && n.slurmFresh && !n.hasUnknownGpuAllocation && !nodeUnavailable(n)
@@ -333,7 +336,6 @@ function gpuJobsMarkup(n, g, compactCard = false) {
     const owners = cloudProcessesMarkup(g);
     return compactCard ? `<div class="gpu-job-unlinked"><div class="gpu-card-header">${index}</div><div class="gpu-owners">${owners}</div></div>` : owners;
   }
-  // shortcut: use the current Server4 display slots, update when the project assignment changes.
   const ndmiSlot = isNdmiSlot(n, g);
   if (!g.jobRecords.length) {
     if (lastKnown(n.receivedAt)) return empty('Last report', true);

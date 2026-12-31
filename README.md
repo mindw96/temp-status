@@ -25,7 +25,7 @@ GitHub 업로드에는 웹 화면, 수신 API, D1 스키마, 수집기 연결 �
 - 노드별 GPU 연산, 전체 VRAM 점유, CPU 및 RAM
 - 여러 GPU에 할당된 작업 카드에 마우스를 올리거나 Tab 키로 포커스를 옮기면, Slurm의 Job ID와 사용자명이 일치하는 GPU가 함께 강조됩니다. 현재 할당 정보가 확인된 경우에만 표시합니다.
 - 작업명·사용자·ID·요청 서버 검색, 사용자·서버·상태 필터, 10행 페이지 이동, 상세 정보
-- GPU 카드의 배지 색은 표시된 QoS 풀을 따릅니다. Server4의 지정 슬롯에는 NDMI가 우선합니다. 보고가 3분 이상 끊긴 서버의 GPU는 사선 배경과 Offline으로 구분합니다.
+- GPU 카드의 배지 색은 표시된 QoS 풀을 따릅니다. Server 4의 GPU 0·1번도 Slurm에 등록되면 실제 작업의 QoS 배지를 표시합니다. 보고가 3분 이상 끊긴 서버의 GPU는 사선 배경과 Offline으로 구분합니다.
 - 최신 디스크 보고에서 여유 공간이 20 GiB 이하면 빨간색 경고를 표시합니다. 그 외에는 사용률이 95% 이상이고 남은 공간이 Main 100 GiB 이하 또는 Data 500 GiB 이하일 때 주황색으로 표시합니다. 갱신 실패나 불완전한 측정값에는 경고가 표시되지 않습니다.
 - 작업 표의 Partition·Elapsed 열을 제외하고 Job name을 넓게 표시하며 긴 이름은 두 줄까지 표시
 - All jobs에서는 NODE/REASON에 상태를 함께 표시합니다. Running 작업의 Slurm 제한 시간이 마지막 정상 보고 기준 15분 이하로 남으면 시계 아이콘을 표시합니다. 실제 작업 종료 시각은 예측하지 않습니다.
@@ -214,7 +214,7 @@ GPU `vram_percent`는 프로세스 메모리의 합계이며 전체 VRAM이 아�
 
 GPU 카드에는 작업 ID, 사용자, 작업명, GPU 번호와 사용량이 표시됩니다. UTIL과 VRAM 막대는 각 테마의 기존 사용률 색상을 따릅니다. Modern은 초록·주황·빨강으로, Classic은 초록에서 빨강까지 연속으로 변합니다. My Jobs에서 설정한 계정의 Slurm 할당은 2px 테두리로 표시합니다.
 
-서버별 **Unallocated**는 현재 보고된 Slurm 관리 GPU 중 할당과 관측된 프로세스가 모두 없는 장치 수입니다. Server4의 NDMI 전용 0·1번은 물리 GPU 수에는 포함하고 미할당 집계에서는 제외합니다. Slurm 상태, 장치 매핑이나 수집 결과가 불확실하면 숫자를 생략합니다. 미할당 수는 작업 시작 가능 수를 보장하지 않습니다.
+서버별 **Unallocated**는 현재 보고된 Slurm 관리 GPU 중 할당과 관측된 프로세스가 모두 없는 장치 수입니다. Server 4의 GPU 0·1번은 NDMI 전용으로 확인될 때만 미할당 집계에서 제외합니다. Slurm 상태, 장치 매핑이나 수집 결과가 불확실하면 숫자를 생략합니다. 미할당 수는 작업 시작 가능 수를 보장하지 않습니다.
 
 GPU 카드의 사용자·Job은 Slurm의 실제 장치 할당 기준입니다. 서버 요약은 `A6000 × 8 · 1 unallocated` 형태입니다. 제조사·NVL·Blackwell·에디션 수식어는 생략하고, 서로 다른 모델이 있으면 모델별로 개수를 집계합니다. 원본 Slurm 상태는 서버 상세에 유지합니다. 수집기는 `gres_detail`의 IDX와 명시적 할당 노드를 읽고, 각 노드의 `/etc/slurm/gres.conf` File 순서를 NVIDIA `minor_number`에 연결합니다. NVIDIA 표시 번호를 GRES 번호로 가정하지 않으므로 Server3처럼 순서가 다른 경우에도 해당 물리 장치에 연결됩니다. 할당된 GPU에는 프로세스·VRAM 사용이 없어도 사용자와 Job을 표시하며, 사용률·VRAM은 실제 측정값을 유지합니다. 매핑이 불명확하거나 보고가 오래되면 현재 할당을 추정하지 않습니다. 프로세스 정보만 있는 경우에는 `Observed:`로 구분합니다. 현재 파서는 명시적으로 한 노드에 연결되는 할당을 지원하며, 노드별 GRES 대응이 불명확한 다중 노드 보고는 미확인으로 처리합니다. 작업 상세의 할당 장치와 프로세스 관측 장치는 별도로 표시합니다.
 
@@ -222,9 +222,9 @@ GPU 카드의 사용자·Job은 Slurm의 실제 장치 할당 기준입니다. �
 
 Server1·2·4의 GPU 카드에는 작업의 Slurm QoS에 따라 작은 그룹·풀 배지를 표시합니다. Server1의 `lg_s1_rag`는 **R&R**, `lg_s1_merging`은 **Merging**, `lg_s1_leesh`는 **Leesh**, Server2의 `lg_s2_editing`은 **Editing**(Knowledge Editing), `lg_s2_agent`는 **A&D**(Agent&Diffusion), `lg_s2_chunmei`는 **Mei**(Chunmei), Server4의 `lg_s4_rag`는 **R&R**, `lg_s4_shared`는 **Shared**, `lg_s4_zuchi`는 **Zuchi**, `lg_s4_leeki`는 **LeeKI**입니다. 배지에 마우스를 올리면 전체 그룹명을 확인할 수 있습니다. 사용자 소속이나 물리 GPU 번호로 구분하지 않으므로 R&R 소속 사용자가 공용 QoS로 실행한 작업도 Shared로 표시합니다. 수집기는 기존 `squeue --json` 일괄 조회에서 작업 ID가 정확히 일치한 QoS만 전달합니다. 미할당·누락·모호한 작업·오래된 보고·Off 상태에는 배지가 없습니다. Server4의 미포함(Unassigned) 사용자 작업에 쓰이는 `lg_s4_open`도 화면에서는 **Shared**로 표시합니다. 이 표시 규칙은 실제 Slurm QoS·권한·할당 한도를 변경하지 않으며, Server1·2의 `_open`에는 배지를 표시하지 않습니다.
 
-상단 **Rule** 버튼은 서버별 GPU 풀 배정 한도를 기존 상세 팝업에 표시합니다. Slurm 수집기가 읽기 전용 `sacctmgr -n -P show qos format=Name,GrpTRES` 일괄 조회를 60초마다 캐시하고, 15초 주기의 대시보드 갱신으로 전달하므로 규칙 변경에 별도 프런트엔드 요청이 필요하지 않습니다. **Allocated**는 해당 서버와 QoS에 배정된 GPU 수, **Limit**는 QoS에 명시된 `gres/gpu` 한도, **Quota left**는 한도에서 배정 수를 뺀 값(최소 0)입니다. Pending 요청이나 사용자의 그룹으로 배정량을 추정하지 않습니다. 서버별 **unallocated**는 Slurm에서 할당하지 않은 GPU 수입니다. 풀에 한도가 남아도 다른 그룹의 할당이나 노드 상태 등으로 즉시 실행하지 못할 수 있습니다. 불확실한 값은 **—**로 표시합니다. `0`은 그대로 표시하며, 명시된 전체 GPU 한도가 없으면 **Not specified**, 조회 실패·3분 이상 지연 시에는 **Current GPU rules unavailable**로 표시합니다. CPU·open 정책은 별도 배정으로 합산하지 않으며, Leesh·Mei·LeeKI·Zuchi 항목은 Rule 팝업에서 제외합니다. Server4의 NDMI 0·1번은 Slurm 관리 GPU에서 제외하고 프로세스가 관측된 장치 수를 따로 표시합니다. 새 QoS의 표시 이름을 모르면 원래 QoS 이름을 보여주고, 기존 그룹은 GPU 배지 이름을 재사용합니다.
+상단 **Rule** 버튼은 서버별 GPU 풀 배정 한도를 기존 상세 팝업에 표시합니다. Slurm 수집기가 읽기 전용 `sacctmgr -n -P show qos format=Name,GrpTRES` 일괄 조회를 60초마다 캐시하고, 15초 주기의 대시보드 갱신으로 전달하므로 규칙 변경에 별도 프런트엔드 요청이 필요하지 않습니다. **Allocated**는 해당 서버와 QoS에 배정된 GPU 수, **Limit**는 QoS에 명시된 `gres/gpu` 한도, **Quota left**는 한도에서 배정 수를 뺀 값(최소 0)입니다. Pending 요청이나 사용자의 그룹으로 배정량을 추정하지 않습니다. 서버별 **unallocated**는 Slurm에서 할당하지 않은 GPU 수입니다. 풀에 한도가 남아도 다른 그룹의 할당이나 노드 상태 등으로 즉시 실행하지 못할 수 있습니다. 불확실한 값은 **—**로 표시합니다. `0`은 그대로 표시하며, 명시된 전체 GPU 한도가 없으면 **Not specified**, 조회 실패·3분 이상 지연 시에는 **Current GPU rules unavailable**로 표시합니다. CPU·open 정책은 별도 배정으로 합산하지 않으며, Leesh·Mei·LeeKI·Zuchi 항목은 Rule 팝업에서 제외합니다. 새 QoS의 표시 이름을 모르면 원래 QoS 이름을 보여주고, 기존 그룹은 GPU 배지 이름을 재사용합니다.
 
-Server4는 Slurm에 등록된 GPU 2–7번만 GRES 인덱스 0–5에 연결합니다. GPU 0·1번은 장치 사용량을 보고하며, 최신 보고에서 작업이 확인되면 재난연 과제용 **NDMI** 배지를 표시합니다.
+Server 4는 매번 수집기가 보고한 Slurm 장치 매핑을 따릅니다. 8장 전부가 등록되면 GPU 0·1번도 일반 슬롯으로 처리하고 Rule에서 NDMI 행을 숨깁니다. 최신 보고에서 GPU 0·1번만 매핑이 없고 나머지 6장에 GRES 인덱스 0–5가 하나씩 확인되면 NDMI 전용 표시와 Rule의 별도 활동 행을 복원합니다. 매핑이 불완전하면 전용 여부를 추정하지 않습니다.
 
 ## 기존 수집기를 보존하는 연결
 

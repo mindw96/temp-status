@@ -106,7 +106,7 @@ const hiddenRuleNames = /Leesh|Mei|LeeKI|Zuchi|lg_s1_leesh|lg_s2_chunmei|lg_s4_l
 assert.deepEqual(ruleRow('Server 4','R&amp;R'), ['0','4','4']);
 assert.doesNotMatch(element('#dialog-content').innerHTML, hiddenRuleNames);
 assert.deepEqual(ruleRow('Server 2','Editing'), ['0','3','3']);
-assert.match(ruleSection('Server 4'), /NDMI \(GPU 0–1\).*— \/ 2 with processes/);
+assert.doesNotMatch(ruleSection('Server 4'), /NDMI/, 'No GPU report cannot prove an NDMI reservation');
 assert.deepEqual(ruleRow('Server 3','Shared'), ['0','4','4']);
 assert.doesNotMatch(element('#dialog-content').innerHTML, /lg_s1_open|lg_s1_cpu/);
 for (const [reason, code] of [
@@ -148,7 +148,7 @@ report([
   job(5, 'bob', 'server4', 'R', {qos:'lg_s4_rag', gpu_allocations:[{node:'server4',gres_indices:[0]}]})
 ]);
 freshRules();
-evaluate(`liveState.snapshot.nodes[3].data.gpus = [0,1,2,3].map(id => ({
+evaluate(`liveState.snapshot.nodes[3].data.gpus = [0,1,2,3,4,5,6,7].map(id => ({
   id, slurm_gres_index:id < 2 ? null : id - 2, processes:id === 0 ? [{pid:1},{pid:2}] : []
 })); normalizeSnapshot(liveState.snapshot); state.search='unmatched'; render(); state.search='';`);
 assert.deepEqual(ruleRow('Server 1','Merging'), ['2','6','4']);
@@ -157,13 +157,21 @@ assert.equal(evaluate('pendingPoolUsage("lg_s1_leesh")'), '');
 assert.equal(evaluate('pendingPoolUsage("lg_s4_zuchi")'), '');
 assert.deepEqual(ruleRow('Server 2','Editing'), ['2','3','1']);
 assert.deepEqual(ruleRow('Server 4','R&amp;R'), ['1','4','3']);
-assert.match(ruleSection('Server 4'), /0 \/ 2 unallocated/);
-assert.deepEqual(plain(evaluate("slurmCapacity(nodes.find(n => n.id === 'server4'))")), {total: 2, unallocated: 0});
+assert.match(ruleSection('Server 4'), /4 \/ 6 unallocated/);
+assert.deepEqual(plain(evaluate("slurmCapacity(nodes.find(n => n.id === 'server4'))")), {total: 6, unallocated: 4});
 assert.match(ruleSection('Server 4'), /NDMI \(GPU 0–1\).*1 \/ 2 with processes/);
+// The open dialog must follow the next report when all eight devices rejoin Slurm.
+evaluate(`liveState.snapshot.nodes[3].data.gpus.forEach(g => g.slurm_gres_index = g.id);
+  liveState.snapshot.slurm.data.gpu_rules.pools.find(p => p.qos === 'lg_s4_shared').gpus = 4;
+  normalizeSnapshot(liveState.snapshot); render();`);
+assert.doesNotMatch(ruleSection('Server 4'), /NDMI/);
+assert.match(ruleSection('Server 4'), /6 \/ 8 unallocated/);
+assert.deepEqual(ruleRow('Server 4', 'Shared'), ['0','4','4']);
 evaluate(`liveState.snapshot.nodes[3].receivedAt -= FRESHNESS_MS;
   liveState.snapshot.slurm.data.gpu_rules.pools.find(p=>p.qos==='lg_s2_editing').gpus=1;
   normalizeSnapshot(liveState.snapshot); render();`);
-assert.match(ruleSection('Server 4'), /NDMI \(GPU 0–1\).*— \/ 2 with processes/);
+assert.doesNotMatch(ruleSection('Server 4'), /NDMI/);
+assert.match(ruleSection('Server 4'), /— unallocated/);
 assert.deepEqual(ruleRow('Server 2','Editing'), ['2','1','0'], 'A reduced cap cannot leave negative quota');
 report([
   job(6, 'alice', 'devbox', 'R', {alloc_gpus:'2'}),
@@ -1038,27 +1046,40 @@ const renderPoolNode = (code = '', server = 'server4', qoses = ['lg_s4_rag', 'lg
   report(qoses.map((qos, id) =>
     job(72000 + id, 'kimhy', server, 'RUNNING', {qos,
       gpu_allocations: [{node: server, gres_indices: [id]}]})), [server]);
-  evaluate(`liveState.snapshot.nodes[0].data.gpus = Array.from({length: 6}, (_, id) =>
+  evaluate(`liveState.snapshot.nodes[0].data.gpus = Array.from({length: 8}, (_, id) =>
     ({id, slurm_gres_index: id, gpu_utilization: 0, processes: []}));
     ${code}; normalizeSnapshot(liveState.snapshot); renderNodes();`);
 };
 const poolCard = id => evaluate(`gpuBlockMarkup(nodes[0], nodes[0].gpus[${id}])`);
 const poolLabels = html => [...html.matchAll(/class="gpu-pool-badge"[^>]*>([^<]*)<\/span>/g)].map(match => match[1]);
 renderPoolNode();
-assert.deepEqual(poolLabels(poolCard(0)), ['NDMI']);
-assert.deepEqual(poolLabels(poolCard(1)), ['NDMI']);
+assert.deepEqual(poolLabels(poolCard(0)), ['R&amp;R']);
+assert.deepEqual(poolLabels(poolCard(1)), ['Shared']);
 assert.deepEqual(poolLabels(poolCard(2)), ['Shared'], 'Server 4 Unassigned/open jobs use the Shared display label');
 for (const id of [0, 1]) {
   assert.match(poolCard(id), /김하영\(kimhy\)/);
   assert.match(poolCard(id), /data-source="allocation"/);
+  assert.match(poolCard(id), /data-allocation=/);
   assert.equal(evaluate(`nodes[0].gpus[${id}].processes.length`), 0);
 }
 for (const id of [3, 4, 5]) assert.deepEqual(poolLabels(poolCard(id)), [], 'Unknown/missing QoS and idle GPUs have no pool badge');
-renderPoolNode("liveState.snapshot.nodes[0].data.gpus[0].id = '0'; liveState.snapshot.nodes[0].data.gpus[1].slurm_gres_index = null;", 'server4', [undefined]);
+renderPoolNode('', 'server4', []);
+assert.equal(evaluate('ruleCapacity(nodes[0])'), '8 / 8 unallocated');
+for (const id of [0,1]) assert.match(poolCard(id), /Unallocated/);
+for (const missing of [[0], [0,1], [0,1,2,3,4,5,6,7]]) {
+  renderPoolNode(`for (const id of ${JSON.stringify(missing)}) liveState.snapshot.nodes[0].data.gpus[id].slurm_gres_index = null;`, 'server4', []);
+  assert.match(poolCard(0), /Allocation unavailable/);
+  assert.doesNotMatch(element('#node-grid').innerHTML, /NDMI/);
+  assert.equal(evaluate('ruleCapacity(nodes[0])'), '— unallocated');
+}
+const ndmiLayout = `liveState.snapshot.nodes[0].data.gpus.forEach(g => g.slurm_gres_index = g.id < 2 ? null : g.id - 2);
+  liveState.snapshot.nodes[0].data.gpus[0].id = '0';
+  liveState.snapshot.nodes[0].data.gpus[0].processes = [{username:'kimhy', slurm_job_id:'72000'}];`;
+renderPoolNode(ndmiLayout, 'server4', [undefined]);
 assert.deepEqual(poolLabels(poolCard(0)), ['NDMI'], 'Occupied NDMI slots do not require a matching QoS');
 assert.deepEqual(poolLabels(poolCard(1)), [], 'An idle NDMI slot has no badge');
 assert.match(poolCard(1), /<span class="gpu-job-status">Allocation NDMI<\/span>/);
-renderPoolNode('liveState.snapshot.slurm.data.squeue[1].gpu_allocations[0].gres_indices = [0];', 'server4', ['lg_s4_rag', 'lg_s4_zuchi']);
+renderPoolNode(ndmiLayout + "liveState.snapshot.nodes[0].data.gpus[0].processes.push({slurm_job_id:'72001'});", 'server4', ['lg_s4_rag', 'lg_s4_zuchi']);
 assert.equal(evaluate('nodes[0].gpus[0].jobRecords.length'), 2);
 assert.deepEqual(poolLabels(poolCard(0)), ['NDMI'], 'Multiple jobs on an NDMI slot still show only one project badge');
 renderPoolNode('', 'server2', ['lg_s4_rag', 'lg_s4_shared', 'lg_s4_open', 'lg_s4_zuchi', 'lg_s4_leeki', 'lg_s1_leesh']);
@@ -1066,7 +1087,7 @@ assert.deepEqual(poolLabels(element('#node-grid').innerHTML), [], 'QoS must matc
 for (const [server, qoses, labels, title] of [
   ['devbox', ['lg_s1_rag', 'lg_s1_merging', 'lg_s1_leesh', 'lg_s1_open', 'lg_s1_cpu', '__proto__'], ['R&amp;R', 'Merging', 'Leesh'], 'Merging allocation'],
   ['server2', ['lg_s2_editing', 'lg_s2_agent', 'lg_s2_chunmei', 'lg_s2_open', 'lg_s2_cpu', 'lg_s1_rag'], ['Editing', 'A&amp;D', 'Mei'], 'Agent&amp;Diffusion allocation'],
-  ['server4', ['lg_s4_rag', 'lg_s4_shared', 'lg_s4_open', 'lg_s4_zuchi', 'lg_s4_leeki', 'lg_s4_cpu'], ['NDMI', 'NDMI', 'Shared', 'Zuchi', 'LeeKI'], 'NDMI project GPU']
+  ['server4', ['lg_s4_rag', 'lg_s4_shared', 'lg_s4_open', 'lg_s4_zuchi', 'lg_s4_leeki', 'lg_s4_cpu'], ['R&amp;R', 'Shared', 'Shared', 'Zuchi', 'LeeKI'], 'Shared allocation']
 ]) {
   renderPoolNode('', server, qoses);
   assert.deepEqual(poolLabels(element('#node-grid').innerHTML), labels);
