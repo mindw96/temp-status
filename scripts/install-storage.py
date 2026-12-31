@@ -54,11 +54,20 @@ fi
 install -o root -g root -m 0644 storage_rankings.py "$lib/"
 install -o root -g root -m 0644 nlp-status-storage.service nlp-status-storage.timer /etc/systemd/system/
 systemctl daemon-reload
+# Older installers could set these three limits at runtime on a running scan.
+if [[ "$(systemctl show nlp-status-storage.service -p DropInPaths --value)" == *"/run/systemd/system.control/nlp-status-storage.service.d/"* ]]; then
+  systemctl set-property --runtime nlp-status-storage.service CPUQuota= MemoryHigh=infinity MemoryMax=infinity
+fi
 # Re-arm only the timer. Never interrupt a scan or start one outside the schedule.
 systemctl enable nlp-status-storage.timer
 systemctl restart nlp-status-storage.timer
 systemctl is-active --quiet nlp-status-storage.timer
 systemctl show nlp-status-storage.timer -p TimersCalendar -p NextElapseUSecRealtime
+for key in TimeoutStartUSec RuntimeMaxUSec CPUQuotaPerSecUSec MemoryHigh MemoryMax; do
+  value=$(systemctl show nlp-status-storage.service -p "$key" --value)
+  echo "$key=$value"
+  test "$value" = infinity
+done
 echo "Installed. Scans scheduled at 00:00 and 12:00 KST."
 """
     return ("bash -c " if check else "sudo /bin/bash -c ") + shlex.quote(script)

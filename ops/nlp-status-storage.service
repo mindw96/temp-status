@@ -22,13 +22,8 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 Nice=19
 IOSchedulingClass=idle
-CPUQuota=25%
-CPUWeight=1
 IOWeight=1
-# Kernel inode and directory caches are charged to the service alongside du.
-MemoryHigh=4G
-MemoryMax=8G
 MemorySwapMax=0
 TasksMax=8
-TimeoutStartSec=2h
+TimeoutStartSec=infinity
 ExecStart=/usr/bin/python3 -I -B -u /usr/local/lib/nlp-status-storage/storage_rankings.py

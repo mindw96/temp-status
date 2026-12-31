@@ -76,18 +76,22 @@ with tempfile.TemporaryDirectory() as work:
         assert [args[0][0] for args in proc.send_signal.call_args_list] == [signal.SIGSTOP, signal.SIGCONT]
     assert storage.busy((1,0,0),(2,0,800),False)
     assert not storage.busy((1,0,0),(2,0,5),True)
-    # Both clocks include time spent waiting for the disk to become quiet.
-    for name, minutes in (("main", 25), ("data", 90)):
+    # A long I/O stall can cross the next scheduled run without losing results.
+    for name in ("main", "data"):
         disk = Path(work) / name
         disk.mkdir(exist_ok=True)
-        with patch.object(storage, "io_sample", side_effect=[(0,0,0), (1,0,900)]) as sample, \
-                patch.object(storage.time, "monotonic", side_effect=[minutes*60-1, minutes*60]), \
-                patch.object(storage.time, "sleep"):
-            try:
-                storage.collect(disk, users)
-            except TimeoutError:
-                assert sample.call_count == 2
-            else:
-                raise AssertionError("Disk scan did not time out")
+        proc = Mock(returncode=0)
+        proc.poll.return_value = 0
+        proc.stdout.read.return_value = raw
+        samples = [(0,0,0), (54000,0,54_000_000), (54002,0,54_000_000), (54004,0,54_000_000)]
+        with patch.object(storage, "io_sample", side_effect=samples), patch.object(storage.time, "sleep"), \
+                patch.object(storage.time, "monotonic", return_value=54004), patch.object(subprocess, "Popen", return_value=proc):
+            assert storage.collect(disk, users) == rows
+            proc.kill.assert_not_called()
+
+unit = (Path(storage.__file__).parent / "ops/nlp-status-storage.service").read_text()
+assert "TimeoutStartSec=infinity" in unit
+assert all(key not in unit for key in ("CPUQuota=", "MemoryHigh=", "MemoryMax="))
+assert "MemorySwapMax=0" in unit and "IOSchedulingClass=idle" in unit
 
 print("Storage mount, pause, exclusion, sorting and atomic publication checks passed.")

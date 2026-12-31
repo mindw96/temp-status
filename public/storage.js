@@ -22,7 +22,7 @@ const renderStorageCards = (() => {
       && new Set(measured.rows.map(row => row.user)).size === measured.rows.length;
     const top = complete ? measured.rows.filter(r => r.user !== 'mindw')
       .sort((a,b) => b.bytes - a.bytes || (a.user < b.user ? -1 : a.user > b.user ? 1 : 0)).slice(0,3) : [];
-    // Allow the next 12-hour run to finish within the service's two-hour limit.
+    // The two-hour grace period for display never interrupts an ongoing scan.
     const stale = complete && (node.stale || serverNow() - at >= 14 * 3600000);
     const sizes = top.map(row => row.bytes / 1024 ** 3);
     const ranked = sizes.reduce((sum, v) => sum + v, 0);

@@ -87,17 +87,16 @@ def collect(root, folders):
     device = root.stat().st_dev
     disk_stat = Path(f"/sys/dev/block/{os.major(device)}:{os.minor(device)}/stat")
     previous = io_sample(disk_stat)
-    # The larger data volume needs room for pauses under training I/O.
-    deadline = previous[0] + (90 if root.name == "data" else 25) * 60
     process = None
     paused = True
     quiet = 0
     try:
-        while time.monotonic() < deadline:
+        while True:
             if paused:
                 time.sleep(2)
             else:
                 try:
+                    # Poll for I/O pressure without imposing a scan deadline.
                     process.wait(timeout=1)
                 except subprocess.TimeoutExpired:
                     pass
@@ -121,7 +120,6 @@ def collect(root, folders):
                 else:
                     process.send_signal(signal.SIGCONT)
                 paused = False
-        raise TimeoutError("scan_deferred")
     finally:
         if process is not None:
             if process.poll() is None:
@@ -170,7 +168,7 @@ def main():
             print(f"{key} published, {len(folders)} folders, {time.monotonic()-start:.1f}s")
         except (OSError, ValueError) as error:
             # Never log paths, raw user lists or partial totals.
-            reason = str(error) if type(error) in (TimeoutError, ValueError) else type(error).__name__
+            reason = str(error) if type(error) is ValueError else type(error).__name__
             print(f"{key} unchanged, {reason}, {time.monotonic()-start:.1f}s")
 
 
