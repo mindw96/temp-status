@@ -26,8 +26,8 @@ CPUQuota=25%
 CPUWeight=1
 IOWeight=1
 # Kernel inode and directory caches are charged to the service alongside du.
-MemoryHigh=512M
-MemoryMax=1G
+MemoryHigh=4G
+MemoryMax=8G
 MemorySwapMax=0
 TasksMax=8
 TimeoutStartSec=52min
