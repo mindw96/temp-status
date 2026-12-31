@@ -50,11 +50,23 @@ if test -f "$lib/storage_rankings.py" || test -f "$unit.service" || test -f "$un
   done
   echo "Backup saved in $backup"
 fi
+unchanged=false
+if cmp -s storage_rankings.py "$lib/storage_rankings.py"; then unchanged=true; fi
 install -o root -g root -m 0644 storage_rankings.py "$lib/"
 install -o root -g root -m 0644 nlp-status-storage.service nlp-status-storage.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now nlp-status-storage.timer
-systemctl restart --no-block nlp-status-storage.service
+state=$(systemctl show nlp-status-storage.service -p ActiveState --value)
+if "$unchanged" && [[ "$state" == activating || "$state" == active ]]; then
+  # Change cgroup limits in place. Never discard a scan for a limit-only update.
+  group=$(systemctl show nlp-status-storage.service -p ControlGroup --value)
+  if [[ -n "$group" && -r "/sys/fs/cgroup$group/memory.max" ]] && [[ "$(cat "/sys/fs/cgroup$group/memory.max")" != 1073741824 ]]; then
+    systemctl set-property --runtime nlp-status-storage.service MemoryMax=1G MemoryHigh=512M CPUQuota=25%
+  fi
+  echo "Continuing the current scan."
+else
+  systemctl restart --no-block nlp-status-storage.service
+fi
 systemctl is-active --quiet nlp-status-storage.timer
 echo "Installed. Low-priority scan scheduled."
 """
